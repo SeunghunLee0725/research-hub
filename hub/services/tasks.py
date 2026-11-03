@@ -100,17 +100,47 @@ def cancel(db: Session, task: Task, now: datetime, message: str = "사용자가 
     db.commit()
 
 
+def last_pipeline_step(db: Session, task: Task) -> Step | None:
+    """The stage the task actually stopped at; a diagnose step is a note about it, not part of the pipeline."""
+    return db.scalar(select(Step).where(Step.task_id == task.id, Step.kind != "diagnose")
+                     .order_by(Step.seq.desc(), Step.attempt.desc()).limit(1))
+
+
+def rerun_failed_step(db: Session, task: Task, failed: Step, now: datetime, note: str = "",
+                      model: str | None = None) -> Step:
+    """Run the failed stage again after every step so far (a later seq, so the scheduler continues from it).
+    A model step gets the note added to its prompt; a run step is a shell command, so an implement step
+    carries the note and makes the fix before the command is retried."""
+    from hub.services.scheduler import _new_step, quota_usage
+
+    last = db.scalar(select(Step).where(Step.task_id == task.id).order_by(Step.seq.desc()).limit(1))
+    task.status = "running"
+    if (failed.input or {}).get("prompt"):
+        step = Step(task_id=task.id, seq=last.seq + 1, kind=failed.kind, model=model or failed.model, attempt=1,
+                    input={**failed.input, "prompt": failed.input["prompt"] + note})
+        db.add(step)
+        return step
+    step = _new_step(db, task, last.seq + 1, "implement", 1, None, quota_usage(db, now))
+    if model:
+        step.model = model
+    step.input = {**step.input, "prompt": step.input["prompt"] + note}
+    return step
+
+
 def retry_problem(db: Session, task: Task, now: datetime) -> None:
-    from hub.db.models import Step
     if task.status != "problem":
         raise ValueError("문제 상태의 작업만 재시도할 수 있습니다")
-    last = db.scalar(select(Step).where(Step.task_id == task.id).order_by(Step.seq.desc(), Step.attempt.desc()).limit(1))
-    if last is None:
+    failed = last_pipeline_step(db, task)
+    if failed is None:
         raise ValueError("재시도할 단계가 없습니다")
-    db.add(Step(task_id=task.id, seq=last.seq, kind=last.kind, model=last.model, attempt=last.attempt + 1,
-                input=last.input))
-    task.status = "running"
-    db.add(Event(task_id=task.id, message=f"사용자가 {last.kind} 단계 재시도"))
+    if failed.kind == "run":
+        # The command itself failed; running it unchanged again is what the person asked for.
+        last = db.scalar(select(Step).where(Step.task_id == task.id).order_by(Step.seq.desc()).limit(1))
+        db.add(Step(task_id=task.id, seq=last.seq + 1, kind="run", model="none", attempt=1, input=failed.input))
+        task.status = "running"
+    else:
+        rerun_failed_step(db, task, failed, now)
+    db.add(Event(task_id=task.id, message=f"사용자가 {failed.kind} 단계 재시도"))
     db.commit()
 
 def _stop_reason(db: Session, task: Task) -> str:
@@ -156,14 +186,13 @@ def resume_from(db: Session, project: Project, now: datetime, previous: Task | N
 
 def apply_fix(db: Session, task: Task, now: datetime, decided_by: str = "human") -> None:
     """Restart the failed step with the agent's fix spelled out in its prompt."""
-    from hub.db.models import Step
-
     approval = pending_approval(db, task)
     if approval is None or approval.kind != "fix":
         raise ValueError("대기 중인 수정 제안이 없습니다")
     plan = approval.choice or {}
     _decide(db, task, "fix", "approved", now, plan, decided_by)
-    failed = db.scalar(select(Step).where(Step.task_id == task.id, Step.status == "failed")
+    failed = db.scalar(select(Step).where(Step.task_id == task.id, Step.status == "failed",
+                                          Step.kind != "diagnose")
                        .order_by(Step.seq.desc(), Step.attempt.desc()).limit(1))
     if failed is None:
         raise ValueError("재시도할 단계가 없습니다")
@@ -171,7 +200,6 @@ def apply_fix(db: Session, task: Task, now: datetime, decided_by: str = "human")
             f"원인: {plan.get('cause')}\n제안: {plan.get('fix')}\n"
             f"{_fix_decider(decided_by)} 제안대로 고친 뒤 이 단계를 다시 수행한다.")
     task.status = "running"
-    last = db.scalar(select(Step).where(Step.task_id == task.id).order_by(Step.seq.desc()).limit(1))
     # A person who approves a fix for a failed form takes the form; the agent tries the form again instead.
     request = human.open_request(db, task) if failed.kind == "review" and decided_by == "human" else None
     if request is not None:
@@ -179,20 +207,11 @@ def apply_fix(db: Session, task: Task, now: datetime, decided_by: str = "human")
         request.answered_by, request.draft, request.answered_by_model = "human", None, None
         task.status = "waiting_human"
         db.add(Event(task_id=task.id, message="수정 제안 승인 — AI가 채우지 못한 입력 폼을 연구자에게 넘긴다"))
-    elif (failed.input or {}).get("prompt"):
-        # A later seq than the diagnosis, so the scheduler continues from this step.
-        step_input = {**failed.input, "prompt": failed.input["prompt"] + note}
-        db.add(Step(task_id=task.id, seq=last.seq + 1, kind=failed.kind, model=failed.model,
-                    attempt=1, input=step_input))
-        db.add(Event(task_id=task.id, message=f"수정 제안 승인 — {failed.kind} 단계를 다시 실행한다"))
     else:
-        # A run step is a shell command: the fix is in the code, so an implement step makes it first.
-        from hub.services.scheduler import _new_step, quota_usage
-
-        step = _new_step(db, task, last.seq + 1, "implement", 1, None, quota_usage(db, now))
-        step.input = {**step.input, "prompt": step.input["prompt"] + note}
-        db.add(Event(task_id=task.id,
-                     message="수정 제안 승인 — 구현 단계에서 고친 뒤 실행을 다시 시도한다"))
+        step = rerun_failed_step(db, task, failed, now, note)
+        what = (f"{failed.kind} 단계를 다시 실행한다" if step.kind == failed.kind
+                else "구현 단계에서 고친 뒤 실행을 다시 시도한다")
+        db.add(Event(task_id=task.id, message=f"수정 제안 승인 — {what}"))
     db.commit()
 
 

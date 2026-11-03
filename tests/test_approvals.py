@@ -68,8 +68,9 @@ def test_retry_problem_creates_new_attempt(db, project):
     db.commit()
     tasks.retry_problem(db, task, NOW)
     assert task.status == "running"
-    new = db.query(Step).filter_by(task_id=task.id, attempt=4).one()
-    assert new.status == "pending" and new.input == {"prompt": "p"}
+    # A fresh run after the last recorded step: the three spent attempts do not count against it.
+    new = db.query(Step).filter_by(task_id=task.id, seq=2, attempt=1).one()
+    assert new.status == "pending" and new.kind == "plan" and new.input == {"prompt": "p"}
 
 
 @pytest.fixture()

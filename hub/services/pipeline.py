@@ -10,7 +10,8 @@ RETRY_LIMIT = 3
 RETRYABLE = {"timeout", "no_result", "bad_result", "lost", "tool_error"}
 # A shell command that exits non-zero or times out will almost always do so again; only a lost node is retried.
 RETRYABLE_RUN = {"lost"}
-WAITABLE = {"session_limit"}
+# A usage window or an expired login clears up by itself (or when a person logs in again): wait, do not spend attempts.
+WAITABLE = {"session_limit", "auth"}
 
 
 class StepOutcome(Enum):

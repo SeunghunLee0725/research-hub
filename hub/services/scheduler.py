@@ -2,15 +2,18 @@
 import logging
 from datetime import datetime, timedelta
 
+import json
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from hub.db.models import Approval, Event, HumanRequest, Project, QuotaSnapshot, Step, Task
+from hub.db.models import Approval, Event, HumanRequest, Node, Project, QuotaSnapshot, Step, Task
 from hub.services import director, human, router
 from hub.services.director_prompts import DIRECTION_PATH
 from hub.services import tasks as task_service
+from hub.services.leasing import node_labels
+from hub.services.overview import login_badge
 from hub.services.pipeline import StepOutcome, enforce_trust, next_kind, retry_decision, run_spec
-import json
 
 from hub.services.prompts import build_prompt, build_review_prompt
 
@@ -42,11 +45,24 @@ def quota_usage(db: Session, now: datetime) -> dict[str, float | None]:
     return router.usage_from_windows(windows)
 
 
+def available_models(db: Session, project: Project) -> frozenset[str]:
+    """Lanes whose login works on at least one machine this project may use. A lane nobody reports on counts as
+    available, so a fresh node is not shut out; a lane every eligible machine reports logged out is skipped."""
+    nodes = db.scalars(select(Node).where(Node.disabled.is_(False))).all()
+    eligible = [n for n in nodes if set(project.node_selector or ()) <= set(node_labels(n))]
+    lanes = set()
+    for node in eligible:
+        for lane in ("claude", "codex"):
+            if lane in node.labels and login_badge((node.logins or {}).get(lane)) != "logged_out":
+                lanes.add(lane)
+    return frozenset(lanes) if eligible else frozenset(("claude", "codex"))
+
+
 def _new_step(db: Session, task: Task, seq: int, kind: str, attempt: int, spec: dict | None,
               usage: dict[str, float | None]) -> Step:
     project = db.get(Project, task.project_id)
-    step = Step(task_id=task.id, seq=seq, kind=kind, model=router.choose_model(kind, usage), attempt=attempt,
-                input={})
+    model = router.choose_model(kind, usage, available_models(db, project))
+    step = Step(task_id=task.id, seq=seq, kind=kind, model=model, attempt=attempt, input={})
     db.add(step)
     db.flush()
     files = {**human.submitted_files(db, task), **director.direction_files(db, project)}
@@ -382,7 +398,8 @@ def _advance(db: Session, task: Task, now: datetime, usage: dict[str, float | No
     decision = retry_decision(step.error_class, step.attempt, step.kind)
     if decision is StepOutcome.WAIT:
         step.status, step.not_before, step.node_id = "pending", now + SESSION_LIMIT_WAIT, None
-        db.add(Event(task_id=task.id, step_id=step.id, level="warn", message="사용량 한도 — 30분 뒤 재시도"))
+        label = ERROR_LABELS.get(step.error_class, step.error_class)
+        db.add(Event(task_id=task.id, step_id=step.id, level="warn", message=f"{label} — 30분 뒤 재시도"))
     elif decision is StepOutcome.RETRY:
         retry = Step(task_id=task.id, seq=step.seq, kind=step.kind, model=step.model,
                      attempt=step.attempt + 1, input=step.input)

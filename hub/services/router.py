@@ -21,9 +21,14 @@ def _pressed(usage: dict[str, float | None], model: str) -> bool:
     return value is not None and value >= PRESSURE_PCT
 
 
-def choose_model(kind: str, usage: dict[str, float | None]) -> str:
+def choose_model(kind: str, usage: dict[str, float | None], available: frozenset[str] | None = None) -> str:
+    """available: lanes with a working login on the project's machines; None means "assume both"."""
     preferred = PREFERRED[kind]
     other = alternate(preferred)
-    if other and _pressed(usage, preferred) and not _pressed(usage, other):
+    if other is None:
+        return preferred
+    if available is not None and preferred not in available and other in available:
+        return other
+    if _pressed(usage, preferred) and not _pressed(usage, other):
         return other
     return preferred

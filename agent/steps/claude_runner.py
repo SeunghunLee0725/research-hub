@@ -9,7 +9,8 @@ from agent.steps.result_file import prepare, read_result
 ALLOWED_TOOLS = "Bash,Read,Edit,Write,Glob,Grep,WebSearch,WebFetch"
 PATTERNS = (
     ("session_limit", ("session limit", "usage limit", "hit your limit", "rate limit")),
-    ("auth", ("/login", "not logged in", "invalid api key", "authentication", "oauth token")),
+    ("auth", ("/login", "not logged in", "invalid api key", "authentication", "authenticate", "oauth token",
+              "oauth session", "could not be refreshed", "please run `claude login`")),
     ("refusal", ("can't help with", "cannot help with", "general_harms", "usage policy")),
 )
 

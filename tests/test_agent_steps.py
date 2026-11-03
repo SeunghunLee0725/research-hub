@@ -26,6 +26,10 @@ def test_classify_claude_output():
     refusal = json.dumps({"is_error": True, "result": "Sonnet 5 can't help with this [general_harms]"})
     assert claude_runner.classify(1, refusal, "") == "refusal"
     assert claude_runner.classify(1, "garbage", "boom") == "tool_error"
+    # The November 2026 outage: the CLI's own words for an expired login, rc=0 and is_error=true.
+    expired = json.dumps({"type": "result", "is_error": True, "terminal_reason": "api_error",
+                          "result": "Failed to authenticate: OAuth session expired and could not be refreshed"})
+    assert claude_runner.classify(0, expired, "") == "auth"
 
 
 def test_build_command_never_skips_permissions():
