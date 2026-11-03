@@ -111,12 +111,16 @@ def rerun_failed_step(db: Session, task: Task, failed: Step, now: datetime, note
     """Run the failed stage again after every step so far (a later seq, so the scheduler continues from it).
     A model step gets the note added to its prompt; a run step is a shell command, so an implement step
     carries the note and makes the fix before the command is retried."""
-    from hub.services.scheduler import _new_step, quota_usage
+    from hub.services import router
+    from hub.services.scheduler import _new_step, available_models, quota_usage
 
     last = db.scalar(select(Step).where(Step.task_id == task.id).order_by(Step.seq.desc()).limit(1))
     task.status = "running"
     if (failed.input or {}).get("prompt"):
-        step = Step(task_id=task.id, seq=last.seq + 1, kind=failed.kind, model=model or failed.model, attempt=1,
+        # The lane is chosen again from today's logins and quota: the failed step's lane may be the reason it failed.
+        lane = model or router.choose_model(failed.kind, quota_usage(db, now),
+                                            available_models(db, db.get(Project, task.project_id)))
+        step = Step(task_id=task.id, seq=last.seq + 1, kind=failed.kind, model=lane, attempt=1,
                     input={**failed.input, "prompt": failed.input["prompt"] + note})
         db.add(step)
         return step

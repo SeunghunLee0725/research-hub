@@ -116,7 +116,6 @@ def test_retry_reroutes_to_the_lane_that_still_works(db, world):
     _stop_with_a_failed_diagnosis(db, node, task)
     _log_out(db, node, "claude")
     failed = tasks.last_pipeline_step(db, task)
-    assert failed.kind == "plan"
-    tasks.rerun_failed_step(db, task, failed, NOW, model="codex")
-    db.commit()
+    assert failed.kind == "plan" and failed.model == "claude"
+    tasks.retry_problem(db, task, NOW)  # no lane given: today's logins decide
     assert leasing.lease_step(db, node, NOW).model == "codex"
