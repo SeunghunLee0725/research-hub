@@ -11,6 +11,7 @@ STEP_KINDS = ("plan", "implement", "run", "review", "analyze", "verify", "report
               "diagnose", "charter", "direct")
 GATE_KINDS = ("approve", "charter", "direct")  # steps that run while their task waits at the result gate
 DIRECTOR_STATUSES = ("applied", "pending", "answered")
+OPERATOR_STATUSES = ("applied", "waiting", "escalated", "failed")
 STEP_STATUSES = ("pending", "leased", "running", "succeeded", "failed", "lost")
 MODELS = ("claude", "codex", "none")
 PROVIDERS = ("claude", "codex")
@@ -258,3 +259,21 @@ class DirectorDecision(Base):
     model: Mapped[str | None] = mapped_column(String(64))
     answer: Mapped[dict | None] = mapped_column(JSONB)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OperatorDecision(Base):
+    """What the hub-side operator (a Claude model run on the hub itself) decided about a task that stayed stuck
+    after the node-side diagnosis could not get it going: a retry on another lane, a fix, a wait, or a hand-off."""
+    __tablename__ = "operator_decisions"
+    __table_args__ = (CheckConstraint(_in("status", OPERATOR_STATUSES), name="operator_status_valid"),
+                      Index("operator_decisions_task_at", "task_id", "at"))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    model: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(16))  # retry | fix | wait | escalate | (call) error
+    status: Mapped[str] = mapped_column(String(16))
+    diagnosis: Mapped[str] = mapped_column(Text)
+    human_message: Mapped[str | None] = mapped_column(Text)
+    not_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'"))

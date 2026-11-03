@@ -1,0 +1,13 @@
+[Unit]
+Description=research-hub operator (a Claude model on the hub reviews tasks that stay stuck)
+After=research-hub.service
+
+[Service]
+WorkingDirectory=%h/research-hub
+EnvironmentFile=%h/research-hub/.env
+ExecStart=%h/.local/bin/uv run --frozen python -m hub.operator_worker
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

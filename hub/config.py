@@ -14,3 +14,13 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     telegram_topic_id: str | None = None
+    # Hub operator: a Claude model run on the hub that reviews tasks left in "problem" and gets them going.
+    operator_enabled: bool = True
+    operator_model: str = "claude-fable-5-1"
+    operator_claude_bin: str | None = None  # default: ~/.local/bin/claude, else `claude` on PATH
+    operator_oauth_token: str | None = None  # `claude setup-token`; lets the operator run when node logins expire
+    operator_every_seconds: int = 300
+    operator_after_minutes: int = 20  # how long a task must sit quietly in "problem" before the operator looks
+    operator_limit: int = 3  # interventions per task before the researcher is asked
+    operator_timeout_minutes: int = 30
+    operator_state_dir: str = "~/.local/state/research-hub/operator"

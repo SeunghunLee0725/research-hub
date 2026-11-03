@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from hub.db.models import Approval, DirectorDecision, Event, Node, Notification, Project, Task
+from hub.db.models import Approval, DirectorDecision, Event, Node, Notification, OperatorDecision, Project, Task
 from hub.services import director
 from hub.services.overview import login_badge, node_state
 
@@ -88,6 +88,17 @@ def _director_alerts(db: Session, base_url: str) -> list[Alert]:
     return alerts
 
 
+def _operator_alerts(db: Session, base_url: str) -> list[Alert]:
+    """The operator looked at a stuck task and needs a person for something (a login, a decision)."""
+    rows = db.execute(select(OperatorDecision, Task, Project.name)
+                      .join(Task, Task.id == OperatorDecision.task_id).join(Project, Project.id == Task.project_id)
+                      .where(OperatorDecision.human_message.is_not(None), Task.status == "problem")).all()
+    return [Alert(f"operator:{row.id}", "operator",
+                  f"🧑‍🔧 운영자 판단 · {project}\n\"{task.title}\"\n{row.diagnosis[:300]}\n"
+                  f"필요한 조치: {row.human_message[:400]}\n{base_url}/tasks/{task.id}", task.id)
+            for row, task, project in rows]
+
+
 def weekly_digest(db: Session, now: datetime, base_url: str) -> str | None:
     lines = []
     for project in db.scalars(select(Project).where(Project.director_enabled.is_(True), Project.closed_at.is_(None))
@@ -149,8 +160,8 @@ def _send(db: Session, alert: Alert, sender: Sender, now: datetime) -> None:
 
 def deliver(db: Session, now: datetime, sender: Sender, base_url: str, offline_after_seconds: int,
             tz: str = "Asia/Seoul") -> None:
-    alerts = (_task_alerts(db, base_url) + _director_alerts(db, base_url) + _digest_alerts(db, now, base_url, tz)
-              + _node_alerts(db, now, offline_after_seconds, base_url))
+    alerts = (_task_alerts(db, base_url) + _director_alerts(db, base_url) + _operator_alerts(db, base_url)
+              + _digest_alerts(db, now, base_url, tz) + _node_alerts(db, now, offline_after_seconds, base_url))
     active = {a.key for a in alerts}
     db.execute(delete(Notification).where(Notification.dedup_key.startswith(CONDITION_PREFIX),
                                           Notification.dedup_key.not_in(active)))

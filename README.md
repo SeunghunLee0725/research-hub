@@ -28,9 +28,25 @@ cp .env.example .env && chmod 600 .env        # 값 채우기
 uv sync --frozen
 uv run python -m hub.cli hash-password         # 결과를 HUB_ADMIN_PASSWORD_HASH에
 docker compose --env-file .env -f deploy/docker-compose.yml up -d
-cp deploy/systemd/research-hub.service ~/.config/systemd/user/
-systemctl --user daemon-reload && systemctl --user enable --now research-hub
+cp deploy/systemd/research-hub*.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now research-hub research-hub-scheduler research-hub-operator
 ```
+
+### 로그인이 끊겨도 멈추지 않게
+
+머신의 Claude 로그인(OAuth)은 8시간마다 갱신되고, 갱신에 실패하면 CLI 가 자격증명을 통째로 비운다. 그러면
+Claude 단계는 `auth` 로 분류되어 Codex 가 살아 있으면 Codex 로, 아니면 30분 간격으로 기다린다(시도 횟수를 쓰지 않는다).
+토큰이 썩지 않게 하려면 `claude setup-token` 으로 장기 토큰을 만들어 두 곳에 넣는다.
+
+- 각 머신 `~/.config/research-hub/agent.env` 의 `AGENT_CLAUDE_OAUTH_TOKEN`
+- 허브 `.env` 의 `HUB_OPERATOR_OAUTH_TOKEN` (운영자용)
+
+### 운영자 (research-hub-operator)
+
+작업이 `problem` 으로 20분 넘게 조용히 남아 있으면(노드 쪽 진단 단계가 실패했거나 수정이 소용없었을 때) 허브 머신에서
+`claude-fable-5-1` 을 불러 작업 기록·단계 오류·머신 로그인 상태·사용량을 통째로 보여 주고 조치 하나를 받는다.
+retry(다른 레인 지정 가능) · fix(에이전트에게 그대로 적용) · wait(사람이 할 일을 텔레그램으로) · escalate(사람 결정).
+작업당 3회(`HUB_OPERATOR_LIMIT`)까지 개입하고 그 뒤에는 연구자에게 넘긴다. 결정은 `operator_decisions` 와 작업 이벤트에 남는다.
 
 ## 머신 추가
 
