@@ -1,6 +1,7 @@
 """research-hub node agent: reports machine state to the hub. Standard library only."""
 import argparse
 import logging
+import os
 import shutil
 import socket
 import sys
@@ -40,7 +41,16 @@ def _job(name: str, cfg, home: Path) -> list[tuple[str, dict]]:
             ("/agent/v1/quota", quota.safe("codex", lambda: quota.codex_usage(codex_bin)))]
 
 
+def apply_login_token(cfg, environ: dict) -> dict:
+    """A long-lived token from `claude setup-token` keeps model steps and probes working after the
+    node's interactive OAuth session expires. Returned, not mutated, so main can install it once."""
+    if not cfg.claude_oauth_token:
+        return environ
+    return {**environ, "CLAUDE_CODE_OAUTH_TOKEN": cfg.claude_oauth_token}
+
+
 def loop(cfg, home: Path) -> None:
+    os.environ.update(apply_login_token(cfg, {}))
     client, schedule = HubClient(cfg.hub_url, cfg.token), Schedule(INTERVALS)
     syncer = Syncer(client)
     executor = Executor(client, home / ".local/state/research-hub", _binary("claude", home), cfg.model,

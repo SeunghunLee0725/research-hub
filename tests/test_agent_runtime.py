@@ -91,3 +91,15 @@ def test_load_config_codex_options(tmp_path):
     assert cfg.codex_effort == "medium"
     env.write_text(env.read_text() + "AGENT_CODEX_EFFORT=low\n")
     assert load_config(env).codex_effort == "low"
+
+
+def test_a_long_lived_login_token_reaches_the_claude_processes(tmp_path):
+    from agent.main import apply_login_token
+
+    env = tmp_path / "agent.env"
+    env.write_text("HUB_URL=http://h\nHUB_NODE_TOKEN=t\nAGENT_CLAUDE_OAUTH_TOKEN=sk-ant-oat01-abc\n")
+    cfg = load_config(env)
+    assert cfg.claude_oauth_token == "sk-ant-oat01-abc"
+    assert apply_login_token(cfg, {"PATH": "/bin"}) == {"PATH": "/bin", "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-abc"}
+    env.write_text("HUB_URL=http://h\nHUB_NODE_TOKEN=t\n")
+    assert apply_login_token(load_config(env), {"PATH": "/bin"}) == {"PATH": "/bin"}
