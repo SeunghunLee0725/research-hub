@@ -92,6 +92,22 @@ def test_run_job_success_and_failure(tmp_path):
     assert {j.step_id for j in run_job.load_jobs(state)} == {7, 8}
 
 
+def test_run_job_systemd_passes_token_by_name_only(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(run_job.shutil, "which", lambda name: "/usr/bin/systemd-run")
+    monkeypatch.setattr(run_job.subprocess, "run", lambda args, **kw: calls.append(args))
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-secret-value")
+    run_job.launch({"id": 11, "workdir": str(tmp_path), "command": "true", "timeout_hours": 1},
+                   tmp_path / "state")
+    assert "--setenv=CLAUDE_CODE_OAUTH_TOKEN" in calls[0]
+    assert not any("sk-secret-value" in arg for arg in calls[0])
+    assert "sk-secret-value" not in (tmp_path / "state" / "runs" / "11" / "run.sh").read_text()
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
+    run_job.launch({"id": 12, "workdir": str(tmp_path), "command": "true", "timeout_hours": 1},
+                   tmp_path / "state")
+    assert not any(arg.startswith("--setenv") for arg in calls[1])
+
+
 def test_run_job_timeout_kills(tmp_path):
     state = tmp_path / "state"
     job = run_job.launch({"id": 9, "workdir": str(tmp_path), "command": "sleep 30",

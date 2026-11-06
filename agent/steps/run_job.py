@@ -43,6 +43,16 @@ def _jobs_dir(state_dir: Path) -> Path:
     return state_dir / "jobs"
 
 
+# The user manager's environment lacks the login token the agent put in its own os.environ, so a
+# `claude -p` inside a run step would fall back to expired credentials. Name-only --setenv makes
+# systemd-run copy the value from our environment, keeping it off the command line and out of run.sh.
+PASSED_ENV = ("CLAUDE_CODE_OAUTH_TOKEN",)
+
+
+def _passed_env() -> list[str]:
+    return [f"--setenv={name}" for name in PASSED_ENV if os.environ.get(name)]
+
+
 def launch(step: dict, state_dir: Path, use_systemd: bool = True) -> Job:
     run_dir = state_dir / "runs" / str(step["id"])
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -58,8 +68,8 @@ def launch(step: dict, state_dir: Path, use_systemd: bool = True) -> Job:
     unit, pid = None, None
     if use_systemd and shutil.which("systemd-run"):
         unit = f"research-hub-step-{step['id']}"
-        subprocess.run(["systemd-run", "--user", "--collect", f"--unit={unit}", str(script)],
-                       check=True, capture_output=True)
+        subprocess.run(["systemd-run", "--user", "--collect", f"--unit={unit}", *_passed_env(),
+                        str(script)], check=True, capture_output=True)
     else:
         pid = subprocess.Popen([str(script)], start_new_session=True, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL).pid
