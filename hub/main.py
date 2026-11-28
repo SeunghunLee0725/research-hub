@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from hub.api import agent_api
+from hub.api import agent_api, board_api
 from hub.config import Settings
 from hub.db.session import make_sessionmaker
 from hub.web import actions, director, mobile, projects, routes, work
@@ -21,6 +21,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                        max_age=settings.session_max_age_seconds, same_site="strict", https_only=False)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "web" / "static"), name="static")
     app.include_router(agent_api.router)
+    app.include_router(board_api.router)
     app.include_router(routes.router)
     app.include_router(actions.router)
     app.include_router(projects.router)

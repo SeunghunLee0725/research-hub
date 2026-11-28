@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     timezone: str = "Asia/Seoul"
     session_max_age_seconds: int = 7 * 24 * 3600
     public_url: str = "http://localhost:8020"
+    # Board API (/board/v1) for an outside orchestrator such as Paperclip: sha256 hex of its bearer token.
+    # Unset keeps the API off.
+    board_token_hash: str | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None
     telegram_topic_id: str | None = None
