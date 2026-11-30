@@ -14,6 +14,22 @@ RETRYABLE_RUN = {"lost"}
 WAITABLE = {"session_limit", "auth"}
 
 
+RETRY_NOTE = "\n\n[직전 시도가 거부된 이유] "
+
+
+def retry_input(step) -> dict:
+    """The input for the next attempt. A result rejected by the hub's format check would be rejected again unless the
+    model is told why, so a bad_result retry gets the validation error (only the latest one) after its prompt."""
+    error = (step.output or {}).get("error") if step.error_class == "bad_result" else None
+    prompt = (step.input or {}).get("prompt")
+    if not error or not isinstance(prompt, str):
+        return step.input
+    base = prompt.split(RETRY_NOTE, 1)[0]
+    note = (f"{RETRY_NOTE}{str(error)[:1000]}\n같은 실수를 반복하지 말고, 이 규칙(개수·길이·필수 항목)을 지켜 "
+            "결과 파일을 처음부터 다시 써라. 앞선 답 중 규칙에 맞는 부분은 유지해도 된다.")
+    return {**step.input, "prompt": base + note}
+
+
 class StepOutcome(Enum):
     RETRY = "retry"
     WAIT = "wait"

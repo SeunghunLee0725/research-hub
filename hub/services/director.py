@@ -14,7 +14,7 @@ from hub.services import router
 from hub.services import tasks as task_service
 from hub.services.director_prompts import DIRECTION_PATH, build_charter_prompt, build_direct_prompt
 from hub.services.director_schemas import Charter
-from hub.services.pipeline import StepOutcome, retry_decision
+from hub.services.pipeline import StepOutcome, retry_decision, retry_input
 
 log = logging.getLogger("research-hub")
 LOCAL_TZ = ZoneInfo("Asia/Seoul")  # 마감일은 연구자의 날짜로 판단한다
@@ -190,7 +190,7 @@ def _retry_or_hold(db: Session, task: Task, step: Step, now: datetime) -> None:
         step.status, step.not_before, step.node_id = "pending", now + SESSION_LIMIT_WAIT, None
     elif outcome is StepOutcome.RETRY:
         db.add(Step(task_id=task.id, seq=step.seq, kind=step.kind, model=step.model, attempt=step.attempt + 1,
-                    input=step.input))
+                    input=retry_input(step)))
     else:
         reason = f"디렉터 단계가 {step.attempt}회 실패했다({step.error_class}) — 결과 승인과 다음 작업을 직접 정해 주세요"
         _record(db, task, step, "hold", "pending", reason, {}, None)

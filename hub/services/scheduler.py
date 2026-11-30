@@ -13,7 +13,8 @@ from hub.services.director_prompts import DIRECTION_PATH
 from hub.services import tasks as task_service
 from hub.services.leasing import node_labels
 from hub.services.overview import login_badge
-from hub.services.pipeline import WAITABLE, StepOutcome, enforce_trust, next_kind, retry_decision, run_spec
+from hub.services.pipeline import (WAITABLE, StepOutcome, enforce_trust, next_kind, retry_decision,
+                                   retry_input, run_spec)
 
 from hub.services.prompts import build_prompt, build_review_prompt
 
@@ -430,7 +431,7 @@ def _advance(db: Session, task: Task, now: datetime, usage: dict[str, float | No
         db.add(Event(task_id=task.id, step_id=step.id, level="warn", message=f"{label} — 30분 뒤 재시도"))
     elif decision is StepOutcome.RETRY:
         retry = Step(task_id=task.id, seq=step.seq, kind=step.kind, model=step.model,
-                     attempt=step.attempt + 1, input=step.input)
+                     attempt=step.attempt + 1, input=retry_input(step))
         db.add(retry)
     else:
         _problem(db, task, step)
