@@ -49,7 +49,18 @@ def apply_login_token(cfg, environ: dict) -> dict:
     return {**environ, "CLAUDE_CODE_OAUTH_TOKEN": cfg.claude_oauth_token}
 
 
-def loop(cfg, home: Path) -> None:
+def reload_login_token(path: Path, environ: dict) -> str | None:
+    """A token replaced in agent.env reaches new model steps without restarting the agent (restarting while a
+    model step runs kills it). Returns the new token, or None when nothing changed or the file cannot be read."""
+    try:
+        token = load_config(path).claude_oauth_token
+    except (OSError, ValueError) as exc:
+        log.warning("로그인 토큰 다시 읽기 실패: %s", exc)
+        return None
+    return token if token and token != environ.get("CLAUDE_CODE_OAUTH_TOKEN") else None
+
+
+def loop(cfg, home: Path, config_path: Path | None = None) -> None:
     os.environ.update(apply_login_token(cfg, {}))
     client, schedule = HubClient(cfg.hub_url, cfg.token), Schedule(INTERVALS)
     syncer = Syncer(client)
@@ -65,6 +76,11 @@ def loop(cfg, home: Path) -> None:
                 log.exception("executor tick failed")
         due = schedule.due(now)
         for name in due:
+            if name == "logins" and config_path is not None:
+                token = reload_login_token(config_path, os.environ)
+                if token:
+                    os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = token
+                    log.info("agent.env 의 새 Claude 로그인 토큰을 적용했다")
             if name == "sync":
                 syncer.run()
                 continue
@@ -89,7 +105,7 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         log.error("설정 오류: %s", exc)
         return 2
-    loop(cfg, Path.home())
+    loop(cfg, Path.home(), args.config)
     return 0
 
 

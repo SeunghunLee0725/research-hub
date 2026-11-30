@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     operator_enabled: bool = True
     operator_model: str = "claude-fable-5-1"
     operator_claude_bin: str | None = None  # default: ~/.local/bin/claude, else `claude` on PATH
+    operator_codex_bin: str | None = None  # fallback when the operator's Claude login fails; default ~/.npm-global/bin/codex
+    operator_codex_model: str | None = None  # None: the Codex CLI default
     operator_oauth_token: str | None = None  # `claude setup-token`; lets the operator run when node logins expire
     operator_every_seconds: int = 300
     operator_after_minutes: int = 20  # how long a task must sit quietly in "problem" before the operator looks

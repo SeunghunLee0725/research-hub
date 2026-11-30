@@ -1,6 +1,6 @@
 """Advances tasks. Runs every few seconds in the scheduler process."""
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import json
 
@@ -13,7 +13,7 @@ from hub.services.director_prompts import DIRECTION_PATH
 from hub.services import tasks as task_service
 from hub.services.leasing import node_labels
 from hub.services.overview import login_badge
-from hub.services.pipeline import StepOutcome, enforce_trust, next_kind, retry_decision, run_spec
+from hub.services.pipeline import WAITABLE, StepOutcome, enforce_trust, next_kind, retry_decision, run_spec
 
 from hub.services.prompts import build_prompt, build_review_prompt
 
@@ -26,6 +26,8 @@ ERROR_LABELS = {"timeout": "시간 초과", "no_result": "결과 파일 없음",
                "missing_artifacts": "약속한 산출물 없음", "missing_marker": "성공 표시 없음",
                 "sandbox": "Codex 샌드박스 오류"}
 QUOTA_FRESH = timedelta(hours=1)
+AUTH_FAILURE_MEMORY = timedelta(hours=2)  # a revoked token still looks logged in to `claude auth status`
+DIAGNOSE_ATTEMPTS = 6  # lane switch + waits on a dead login before the operator has to look
 
 
 def _outputs(db: Session, task: Task) -> dict[str, dict]:
@@ -45,15 +47,27 @@ def quota_usage(db: Session, now: datetime) -> dict[str, float | None]:
     return router.usage_from_windows(windows)
 
 
-def available_models(db: Session, project: Project) -> frozenset[str]:
+def _login_just_failed(db: Session, node: Node, lane: str, now: datetime) -> bool:
+    """The probe cannot see a revoked token; the last model step on this machine and lane can."""
+    last = db.scalar(select(Step).where(Step.node_id == node.id, Step.model == lane, Step.ended_at.is_not(None),
+                                        Step.status.in_(("succeeded", "failed")))
+                     .order_by(Step.ended_at.desc()).limit(1))
+    return (last is not None and last.status == "failed" and last.error_class == "auth"
+            and last.ended_at > now - AUTH_FAILURE_MEMORY)
+
+
+def available_models(db: Session, project: Project, now: datetime | None = None) -> frozenset[str]:
     """Lanes whose login works on at least one machine this project may use. A lane nobody reports on counts as
-    available, so a fresh node is not shut out; a lane every eligible machine reports logged out is skipped."""
+    available, so a fresh node is not shut out; a lane every eligible machine reports logged out, or that just
+    failed to log in there, is skipped."""
+    now = now or datetime.now(timezone.utc)
     nodes = db.scalars(select(Node).where(Node.disabled.is_(False))).all()
     eligible = [n for n in nodes if set(project.node_selector or ()) <= set(node_labels(n))]
     lanes = set()
     for node in eligible:
         for lane in ("claude", "codex"):
-            if lane in node.labels and login_badge((node.logins or {}).get(lane)) != "logged_out":
+            if (lane in node.labels and login_badge((node.logins or {}).get(lane)) != "logged_out"
+                    and not _login_just_failed(db, node, lane, now)):
                 lanes.add(lane)
     return frozenset(lanes) if eligible else frozenset(("claude", "codex"))
 
@@ -172,12 +186,26 @@ def _diagnose_problems(db: Session, now: datetime, usage: dict[str, float | None
         if latest.kind == "diagnose":
             if latest.status == "succeeded":
                 _guarded(db, task, "수정 제안 처리", lambda t=task, s=latest: _open_fix_approval(db, t, s, now))
+            elif latest.status == "failed":
+                _guarded(db, task, "진단 재시도", lambda t=task, s=latest: _retry_diagnose(db, t, s, now))
             continue
         if db.scalar(select(Step).where(Step.task_id == task.id, Step.kind == "diagnose",
                                         Step.seq > latest.seq - 1).limit(1)) is not None:
             continue
         _guarded(db, task, "진단 단계 생성",
                  lambda t=task, s=latest: _new_step(db, t, s.seq + 1, "diagnose", 1, None, usage))
+
+
+def _retry_diagnose(db: Session, task: Task, step: Step, now: datetime) -> None:
+    """A diagnosis that hit a dead login must not leave the task silent: the other lane tries, then it waits."""
+    if _switch_model(db, task, step):
+        return
+    if step.error_class not in WAITABLE or step.attempt >= DIAGNOSE_ATTEMPTS:
+        return
+    db.add(Step(task_id=task.id, seq=step.seq, kind=step.kind, model=router.alternate(step.model) or step.model,
+                attempt=step.attempt + 1, input=step.input, not_before=now + SESSION_LIMIT_WAIT))
+    label = ERROR_LABELS.get(step.error_class, step.error_class)
+    db.add(Event(task_id=task.id, step_id=step.id, level="warn", message=f"진단 {label} — 30분 뒤 재시도"))
 
 
 AGENT_FIX_LIMIT = 2  # fixes the agent applies to one task before a person has to look

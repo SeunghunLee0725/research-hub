@@ -28,6 +28,9 @@ LOGIN_HELP = ("허브 머신의 Claude 로그인이 만료됐다 — 허브 .env
               "허브 머신에서 `claude login` 을 실행해야 운영자가 돈다")
 
 
+MODEL_KEY = "_operator_model"  # set by a fallback invoker when a model other than the configured one judged
+
+
 class OperatorLoginExpired(Exception):
     """The operator's own Claude login failed; the task was not judged, so nothing counts against it."""
 
@@ -245,6 +248,8 @@ def run_once(db: Session, now: datetime, invoke: Invoke, model: str, state_dir: 
         _login_expired(db, task, model, error)
     if error or result is None:
         return _call_failed(db, task, model, error or "결과 파일 없음")
+    model = str(result.get(MODEL_KEY) or model)
+    result = {k: v for k, v in result.items() if k != MODEL_KEY}
     try:
         decision = validate_operator_result(result)
     except ValueError as exc:
