@@ -1,7 +1,7 @@
 {# 연구자 답을 기다리는 디렉터 판단 하나. row: DirectorDecision #}
 {% set ACTION = {"charter": "연구 헌장 확인", "budget": "예산 초과", "ask": "핵심 결론 충돌", "wrap_up": "프로젝트 마무리 제안", "hold": "결과 보류"} %}
 <section class="card director-ask" id="director-{{ row.id }}">
-  <h2>🧭 디렉터: {{ ACTION[row.action] }}</h2>
+  <h2>🧭 디렉터: {% if row.action == 'budget' and row.payload.checkin %}작업 점검{% else %}{{ ACTION[row.action] }}{% endif %}</h2>
   <p class="muted small">작업 #{{ row.task_id }} · {{ row.model or '허브' }} · {{ ago(row.at, now) }}</p>
   {% if row.action == 'charter' %}
     <p>{{ row.reason }}</p>
@@ -15,8 +15,8 @@
       {% if row.action == 'budget' %}
         <p>{{ row.payload.question }}</p>
         <p class="small muted">디렉터 판단 근거: {{ row.reason }}</p>
-        <label class="option"><input type="radio" name="choice" value="extend" checked><span>예산을 늘리고 디렉터 계획대로 계속</span></label>
-        <div class="dates"><label>작업 추가<input name="extend_tasks" type="number" min="0" max="50" value="5"></label>
+        <label class="option"><input type="radio" name="choice" value="extend" checked><span>{% if row.payload.checkin %}확인했다 — 디렉터 계획대로 다음 작업들을 계속{% else %}예산을 늘리고 디렉터 계획대로 계속{% endif %}</span></label>
+        <div class="dates"><label>작업 추가<input name="extend_tasks" type="number" min="0" max="50" value="{{ 0 if row.payload.checkin else 5 }}"></label>
           <label>실행 시간 추가<input name="extend_hours" type="number" min="0" step="0.5" placeholder="시간"></label>
           <label>새 마감<input name="deadline" type="date"></label></div>
         <label class="option"><input type="radio" name="choice" value="마무리하라"><span>여기서 마무리 — 디렉터가 종합 보고를 쓰고 종료를 제안</span></label>

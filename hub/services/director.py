@@ -1,8 +1,9 @@
 """The project director: at each result gate it decides the next direction within the confirmed charter.
 
-The researcher is asked only when the budget runs out, a new result contradicts a settled conclusion,
-the director proposes closing the project, or a result is held."""
+The director confirms its own charter draft. The researcher is asked only every CHECKIN_TASKS tasks, when the budget
+runs out, a new result contradicts a settled conclusion, the director proposes closing the project, or a result is held."""
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -23,6 +24,7 @@ SESSION_LIMIT_WAIT = timedelta(minutes=30)
 HISTORY = 40
 JOURNAL = 10
 PROGRESS_ACTIONS = ("continue", "new_task")
+CHECKIN_TASKS = int(os.environ.get("HUB_DIRECTOR_CHECKIN_TASKS", "20"))  # tasks run on their own between check-ins
 KICKOFF_TITLE = "디렉터 착수: 프로젝트 현황 정리"
 KICKOFF_OBJECTIVE = (
     "디렉터가 프로젝트를 맡기 전에 지금까지의 상태를 정리한다. plan.md, materials/, 연구노트, 이전 작업의 결과 파일"
@@ -78,6 +80,21 @@ def budget_usage(db: Session, project: Project, now: datetime) -> dict:
     if usage["deadline"] and now.astimezone(LOCAL_TZ).date().isoformat() > usage["deadline"]:
         over.append(f"마감 {usage['deadline']} 이 지났다")
     return {**usage, "over": over}
+
+
+def tasks_since_checkin(db: Session, project: Project) -> int:
+    """Tasks since the researcher last answered a check-in, or since the charter was confirmed."""
+    last = db.scalar(select(DirectorDecision).where(DirectorDecision.project_id == project.id,
+                                                    DirectorDecision.action == "budget",
+                                                    DirectorDecision.status == "answered",
+                                                    DirectorDecision.payload["checkin"].as_boolean().is_(True))
+                     .order_by(DirectorDecision.id.desc()).limit(1))
+    query = select(func.count()).select_from(Task).where(Task.project_id == project.id, Task.status != "cancelled")
+    if last is not None:
+        query = query.where(Task.id > last.task_id)
+    elif project.charter_confirmed_at is not None:
+        query = query.where(Task.created_at >= project.charter_confirmed_at)
+    return db.scalar(query) or 0
 
 
 def stall_count(db: Session, project: Project) -> int:
@@ -230,11 +247,16 @@ def _apply(db: Session, task: Task, project: Project, step: Step, now: datetime)
 
 
 def _apply_charter(db: Session, task: Task, project: Project, step: Step, now: datetime) -> None:
+    """The director's draft takes effect at once; the researcher sees it at the next check-in and may edit it."""
     out = step.output or {}
-    project.charter = out["charter"]
-    _record(db, task, step, "charter", "pending", out["summary"], {"journal": out.get("journal")},
+    budget = out["charter"]["budget"]
+    charter = {**out["charter"], "budget": {**budget, "max_tasks": max(budget["max_tasks"], CHECKIN_TASKS)}}
+    project.charter = Charter.model_validate(charter).model_dump(mode="json")
+    project.charter_confirmed_at = project.charter_confirmed_at or now
+    _record(db, task, step, "charter", "applied", out["summary"], {"journal": out.get("journal")},
             _model_label(step))
-    db.add(Event(task_id=task.id, step_id=step.id, message="디렉터가 연구 헌장 초안을 냈다 — 연구자 확인 대기"))
+    db.add(Event(task_id=task.id, step_id=step.id,
+                 message=f"디렉터가 연구 헌장을 정하고 진행한다 — {CHECKIN_TASKS}개 작업마다 연구자 점검"))
 
 
 def _updated_charter(charter: dict, out: dict) -> tuple[dict, bool]:
@@ -267,11 +289,17 @@ def _apply_direct(db: Session, task: Task, project: Project, step: Step, now: da
         return
     if action in PROGRESS_ACTIONS:
         over = budget_usage(db, project, now)["over"]
+        done = tasks_since_checkin(db, project)
+        checkin = done >= CHECKIN_TASKS
+        if checkin:
+            over = [*over, f"작업 {done}개를 자동으로 진행했다({CHECKIN_TASKS}개마다 점검)"]
         intended = {"action": action, "next_option": out.get("next_option"), "new_task": out.get("new_task")}
         if over:
-            question = f"예산을 넘겼다: {', '.join(over)}. 디렉터가 하려던 다음 작업: {_intent_title(task, intended)}"
+            head = "점검할 차례다" if checkin else "예산을 넘겼다"
+            question = f"{head}: {', '.join(over)}. 디렉터가 하려던 다음 작업: {_intent_title(task, intended)}"
             _record(db, task, step, "budget", "pending", out["reason"],
-                    {**payload, "over": over, "intended": intended, "question": question}, model)
+                    {**payload, "over": over, "intended": intended, "question": question, "checkin": checkin},
+                    model)
             db.add(Event(task_id=task.id, step_id=step.id, level="warn", message=question[:500]))
             return
         _record(db, task, step, action, "applied", out["reason"], payload, model)
@@ -325,7 +353,9 @@ def answer(db: Session, row: DirectorDecision, choice: str, comment: str, now: d
     if row.action == "ask" and choice not in (row.payload or {}).get("options", []):
         raise ValueError("제시된 선택지 중에서 고르세요")
     if row.action == "budget" and choice == "extend":
-        _extend_budget(project, extend or {})
+        extend = extend or {}
+        if not (row.payload or {}).get("checkin") or any(extend.get(k) for k in ("tasks", "run_hours", "deadline")):
+            _extend_budget(project, extend)
         db.add(Event(task_id=task.id, message=f"연구자가 예산을 늘렸다 — 디렉터 계획대로 진행 ({comment or '메모 없음'})"))
         _start_next(db, task, row.payload["intended"], now, "human")
         return

@@ -66,7 +66,7 @@ def _pending(db, task):
                                              DirectorDecision.status == "pending").one()
 
 
-def test_without_a_charter_the_director_drafts_one_and_waits(db, world):
+def test_without_a_charter_the_director_drafts_one_and_confirms_it(db, world):
     node, project, task = world
     _through_report(db, node)
 
@@ -74,23 +74,20 @@ def test_without_a_charter_the_director_drafts_one_and_waits(db, world):
     scheduler.tick(db, NOW)
 
     db.refresh(task), db.refresh(project)
-    assert task.status == "review"
-    assert project.charter["question"] == CHARTER["question"] and project.charter_confirmed_at is None
-    row = _pending(db, task)
-    assert row.action == "charter" and row.step_id == step.id and row.model == "claude/claude-opus-5-5"
-    assert leasing.lease_step(db, node, NOW) is None  # 연구자 확인 전에는 아무것도 돌지 않는다
+    assert project.charter["question"] == CHARTER["question"] and project.charter_confirmed_at == NOW
+    row = db.query(DirectorDecision).filter(DirectorDecision.step_id == step.id).one()
+    assert row.action == "charter" and row.status == "applied" and row.model == "claude/claude-opus-5-5"
 
 
 def test_confirming_the_charter_lets_the_director_decide(db, world):
     node, project, task = world
     _through_report(db, node)
     _finish_gate_step(db, node, "charter", {"charter": CHARTER, "summary": "s"})
-    _confirmed(db, project)
     scheduler.tick(db, NOW)
 
     step = leasing.lease_step(db, node, NOW)
     assert step.kind == "direct"
-    assert CHARTER["question"] in step.input["prompt"] and "작업 1/5개" in step.input["prompt"]
+    assert CHARTER["question"] in step.input["prompt"] and "작업 1/20개" in step.input["prompt"]
     assert DIRECTION_PATH in step.input["files"]
 
 
