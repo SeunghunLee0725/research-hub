@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -87,3 +88,13 @@ def period_text(starts_on: date | None, ends_on: date | None, today: date) -> st
 
 def local_date(value: datetime, tz: str) -> date:
     return value.astimezone(ZoneInfo(tz)).date()
+
+
+_BREAK = re.compile(r"(?<=[.!?])\s+|\s+(?=\(\d+\)\s)")
+
+
+def text_lines(text: str | None) -> list[str]:
+    """Split a dense step summary into one sentence or numbered part per line."""
+    if not text:
+        return []
+    return [part.strip() for line in text.splitlines() for part in _BREAK.split(line) if part.strip()]

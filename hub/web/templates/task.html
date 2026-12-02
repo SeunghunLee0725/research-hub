@@ -139,7 +139,13 @@
   {% for s in d.steps %}{% set ss = STEP_STATUS[s.status] %}
     <li><strong>{{ STEP[s.kind] }}</strong>{% if s.attempt > 1 %} <span class="muted small">{{ s.attempt }}회째</span>{% endif %}
       <span class="pill {{ ss[1] }}">{{ ss[0] }}</span> <span class="muted small">{{ s.model if s.model != 'none' else '' }} {{ ago(s.started_at, now) if s.started_at else '' }}</span>
-      {% if s.output and s.output.summary %}<div class="small">{{ s.output.summary }}</div>{% endif %}
+      {% if s.output and s.output.summary %}{% set o = s.output %}
+      {% if o.brief %}<div class="brief">{% for line in o.brief %}<div>{{ line }}</div>{% endfor %}</div>{% endif %}
+      <details class="step-detail small"{% if not o.brief %} open{% endif %}><summary>자세히</summary>
+        <ul class="lines">{% for line in text_lines(o.summary) %}<li>{{ line }}</li>{% endfor %}</ul>
+        {% if o.approach %}<div class="muted">진행 순서</div><ul class="lines">{% for a in o.approach %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+      </details>
+      {% endif %}
       {% if s.kind == 'run' and s.input.command %}<code class="small">{{ s.input.command }}</code>{% endif %}
     </li>
   {% else %}<li class="muted">아직 시작 전</li>{% endfor %}

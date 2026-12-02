@@ -2,7 +2,7 @@
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from hub.services.director_schemas import CharterResult, DirectResult
 
@@ -38,6 +38,16 @@ class StepOutcome(Enum):
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="allow", frozen=True)
+
+
+BRIEF_LINES = 3
+
+
+def _brief(value: list[str] | None) -> list[str] | None:
+    if value is None:
+        return None
+    lines = [line.strip() for line in value if line and line.strip()]
+    return lines[:BRIEF_LINES] or None
 
 
 class RunSpec(_Strict):
@@ -97,17 +107,29 @@ class HumanInput(_Strict):
 
 class PlanResult(_Strict):
     summary: str = Field(min_length=1)
+    brief: list[str] | None = None
     approach: list[str]
     needs_implement: bool
     run: RunSpec | None = None
     human_input: HumanInput | None = None
 
+    @field_validator("brief")
+    @classmethod
+    def _trim_brief(cls, value: list[str] | None) -> list[str] | None:
+        return _brief(value)
+
 
 class ImplementResult(_Strict):
     summary: str = Field(min_length=1)
+    brief: list[str] | None = None
     changed_files: list[str] = Field(default_factory=list)
     run: RunSpec | None = None
     human_input: HumanInput | None = None
+
+    @field_validator("brief")
+    @classmethod
+    def _trim_brief(cls, value: list[str] | None) -> list[str] | None:
+        return _brief(value)
 
 
 class RunResult(_Strict):

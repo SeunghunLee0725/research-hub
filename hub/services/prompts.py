@@ -4,10 +4,10 @@ import json
 from hub.db.models import Project, Task
 
 SCHEMAS = {
-    "plan": '{"summary": str, "approach": [str], "needs_implement": bool, '
+    "plan": '{"summary": str, "brief": [str](핵심 3줄), "approach": [str], "needs_implement": bool, '
             '"run": {"command": str, "timeout_hours": float, "expected_artifacts": [str], '
             '"success_marker": str|null} | null, "human_input": <사람 입력 폼> | null}',
-    "implement": '{"summary": str, "changed_files": [str], "run": <plan과 같은 run 형식> | null, '
+    "implement": '{"summary": str, "brief": [str](핵심 3줄), "changed_files": [str], "run": <plan과 같은 run 형식> | null, '
                  '"human_input": <사람 입력 폼> | null}',
     "analyze": '{"summary": str, "findings": [str], "criteria_met": bool|null}',
     "verify": '{"verified": bool, "checks": [{"claim": str, "recomputed": str, "match": bool}], "notes": [str]}',
@@ -97,6 +97,7 @@ def build_prompt(kind: str, project: Project, task: Task, outputs: dict[str, dic
 - "연구자 본인이 직접 …" 하는 후속 작업을 제안하지 않는다. 그 판단도 에이전트가 맡는다.
   run 명령이 반드시 읽는 필드는 "required": true(모든 항목) 또는 "first"(첫 항목만, 예: 검수자 이름)로 표시한다.
   빈 필수 칸이 있으면 웹에서 제출이 거부된다. 선택 입력(메모 등)은 생략하거나 false.
+- plan/implement 결과의 brief 는 연구자가 10초 안에 이해할 핵심 3줄이다: 무엇을 하는지(했는지), 왜, 다음에 무엇이 남았는지. 줄마다 한 문장, 쉬운 한국어로 쓰고 전문 용어·파일명·모델 태그·내부 식별자·긴 수치 나열은 넣지 않는다. summary 는 세부 내용을 문장 단위로 짧게 끊어 쓴다.
 - 비밀값(.env, 토큰)을 출력하거나 파일에 복사하지 않는다.
 - 되돌리기 어려운 조작(데이터 삭제, git push, 서비스 재시작)은 하지 않는다.
 - 끝나면 반드시 아래 경로에 JSON 하나를 쓴다. 다른 형식은 실패로 처리된다.

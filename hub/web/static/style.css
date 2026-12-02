@@ -323,3 +323,6 @@ body.mobile .menu { display: none; }
 
 .prewrap { white-space: pre-wrap; }
 .director-ask { border-left: 4px solid var(--run); }
+.steps .brief { margin: 6px 0; padding: 8px 12px; border-left: 3px solid var(--accent, #3b82f6); background: rgba(59,130,246,.07); border-radius: 4px; line-height: 1.6; }
+.steps .step-detail summary { cursor: pointer; color: var(--muted, #6b7280); }
+.steps ul.lines { margin: 4px 0 8px; padding-left: 18px; line-height: 1.55; } .steps ul.lines li { margin: 2px 0; }
