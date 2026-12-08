@@ -15,7 +15,12 @@ from hub.services import operator
 from hub.services import router
 
 log = logging.getLogger("research-hub-operator")
-ALLOWED_TOOLS = "Bash,Read,Glob,Grep"
+# The operator only investigates. It reads records others wrote, so it gets no shell and no way to write or fetch.
+ALLOWED_TOOLS = "Read,Glob,Grep"
+DENIED_TOOLS = ",".join(["Bash", "Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch",
+                         "Read(**/.env*)", "Read(~/.config/research-hub/**)", "Read(~/.ssh/**)",
+                         "Read(~/.claude/**)", "Read(~/.codex/**)", "Read(//proc/**)", "Read(//sys/**)",
+                         "Read(~/.config/systemd/**)", "Read(//etc/systemd/**)"])
 LOGIN_BACKOFF_CYCLES = 6  # with the default 5-minute cycle: look again in 30 minutes
 
 
@@ -25,8 +30,8 @@ def claude_bin(settings: Settings, home: Path) -> str:
 
 
 def build_command(binary: str, model: str) -> list[str]:
-    return [binary, "-p", "--output-format", "json", "--model", model, "--permission-mode", "acceptEdits",
-            "--allowedTools", ALLOWED_TOOLS]
+    return [binary, "-p", "--output-format", "json", "--model", model,
+            "--allowedTools", ALLOWED_TOOLS, "--disallowedTools", DENIED_TOOLS]
 
 
 MODEL_KEY = operator.MODEL_KEY
@@ -37,11 +42,10 @@ def codex_bin(settings: Settings, home: Path) -> str:
     return settings.operator_codex_bin or (str(local) if local.exists() else shutil.which("codex") or "codex")
 
 
-def build_codex_command(binary: str, model: str | None, state_dir: str) -> list[str]:
-    """Codex writes only in the operator's state folder (its answer file) but may ssh to the machines to look."""
-    return [binary, "exec", *(["-m", model] if model else []), "-s", "workspace-write",
-            "-c", "sandbox_workspace_write.network_access=true", "-C", state_dir,
-            "--skip-git-repo-check", "--ephemeral", "--color", "never", "-"]
+def build_codex_command(binary: str, model: str | None, state_dir: str, answer_path: str) -> list[str]:
+    """Codex looks in a read-only sandbox without network; the CLI itself saves its final message as the answer."""
+    return [binary, "exec", *(["-m", model] if model else []), "-s", "read-only", "-C", state_dir,
+            "-o", answer_path, "--skip-git-repo-check", "--ephemeral", "--color", "never", "-"]
 
 
 def with_fallback(primary: operator.Invoke, secondary: operator.Invoke, secondary_label: str) -> operator.Invoke:
@@ -65,15 +69,17 @@ def codex_invoker(settings: Settings, home: Path) -> operator.Invoke:
 
     def invoke(prompt: str, result_path: str) -> tuple[dict | None, str | None]:
         Path(state_dir).mkdir(parents=True, exist_ok=True)
+        Path(result_path).unlink(missing_ok=True)  # an answer left by an earlier attempt must not count
         try:
-            proc = subprocess.run(build_codex_command(binary, settings.operator_codex_model, state_dir),
-                                  input=prompt, capture_output=True, text=True,
+            proc = subprocess.run(build_codex_command(binary, settings.operator_codex_model, state_dir,
+                                                      result_path),
+                                  input=prompt, env=_environment(None), capture_output=True, text=True,
                                   timeout=settings.operator_timeout_minutes * 60)
         except subprocess.TimeoutExpired:
             return None, f"{settings.operator_timeout_minutes}분 제한 초과"
         except OSError as exc:
             return None, f"codex 실행 불가: {exc}"
-        result = _read_result(result_path)
+        result = _save_answer(_read_text(result_path), result_path)
         if proc.returncode != 0 or result is None:
             return None, ((proc.stderr or proc.stdout)[-500:] or f"rc={proc.returncode}")
         return result, None
@@ -82,15 +88,47 @@ def codex_invoker(settings: Settings, home: Path) -> operator.Invoke:
 
 
 def _environment(token: str | None) -> dict[str, str]:
-    return {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": token} if token else dict(os.environ)
+    """The model reads records others wrote and may run Bash, so the hub's own secrets (HUB_*) stay out."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HUB_")}
+    return {**env, "CLAUDE_CODE_OAUTH_TOKEN": token} if token else env
 
 
-def _read_result(path: str) -> dict | None:
+def _read_text(path: str) -> str:
     try:
-        data = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+        return Path(path).read_text()
+    except OSError:
+        return ""
+
+
+def _json_object(text: str) -> dict | None:
+    """The answer is the last JSON object with an `action` in the model's final message (prose may hold braces)."""
+    decoder, found, pos = json.JSONDecoder(), None, text.find("{")
+    while pos >= 0:
+        try:
+            data, end = decoder.raw_decode(text, pos)
+        except ValueError:
+            pos = text.find("{", pos + 1)
+            continue
+        if isinstance(data, dict) and "action" in data:
+            found = data
+        pos = text.find("{", end)
+    return found
+
+
+def _save_answer(text: str, path: str) -> dict | None:
+    data = _json_object(text)
+    if data is not None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(data, ensure_ascii=False))
+    return data
+
+
+def _final_message(stdout: str) -> str:
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return ""
+    return str(data.get("result") or "") if isinstance(data, dict) else ""
 
 
 def _cli_error(stdout: str, stderr: str, returncode: int) -> str | None:
@@ -108,10 +146,13 @@ def _cli_error(stdout: str, stderr: str, returncode: int) -> str | None:
 def invoker(settings: Settings, home: Path | None = None) -> operator.Invoke:
     binary = claude_bin(settings, home or Path.home())
     env = _environment(settings.operator_oauth_token)
+    workdir = Path(settings.operator_state_dir).expanduser()  # not the hub checkout, where .env lives
 
     def invoke(prompt: str, result_path: str) -> tuple[dict | None, str | None]:
+        workdir.mkdir(parents=True, exist_ok=True)
         try:
             proc = subprocess.run(build_command(binary, settings.operator_model), input=prompt, env=env,
+                                  cwd=str(workdir),
                                   capture_output=True, text=True, timeout=settings.operator_timeout_minutes * 60)
         except subprocess.TimeoutExpired:
             return None, f"{settings.operator_timeout_minutes}분 제한 초과"
@@ -120,7 +161,8 @@ def invoker(settings: Settings, home: Path | None = None) -> operator.Invoke:
         error = _cli_error(proc.stdout, proc.stderr, proc.returncode)
         if error:
             return None, error
-        return _read_result(result_path), None
+        result = _save_answer(_final_message(proc.stdout), result_path)
+        return (result, None) if result is not None else (None, "답에 JSON 이 없음")
 
     return invoke
 
@@ -143,9 +185,13 @@ def cycle(db, now: datetime, settings: Settings, invoke: operator.Invoke) -> int
     return 0
 
 
-def select_invoker(settings: Settings, home: Path) -> operator.Invoke:
+def select_invoker(settings: Settings, home: Path) -> operator.Invoke | None:
+    """None: no model may judge. Codex runs a shell (its read-only sandbox still reaches the docker socket and
+    same-user files), so it judges only when HUB_OPERATOR_ALLOW_CODEX=true accepts that."""
     label = f"codex/{settings.operator_codex_model or 'default'}"
     if router.forced_provider() == "codex":
+        if not settings.operator_allow_codex:
+            return None
         codex = codex_invoker(settings, home)
 
         def invoke(prompt: str, result_path: str) -> tuple[dict | None, str | None]:
@@ -153,6 +199,8 @@ def select_invoker(settings: Settings, home: Path) -> operator.Invoke:
             return ({**result, MODEL_KEY: label} if result is not None else None), error
 
         return invoke
+    if not settings.operator_allow_codex:
+        return invoker(settings, home)
     return with_fallback(invoker(settings, home), codex_invoker(settings, home), label)
 
 
@@ -162,9 +210,11 @@ def main() -> int:
     if not settings.operator_enabled:
         log.warning("HUB_OPERATOR_ENABLED=false — 운영자를 끈 상태로 대기합니다")
     invoke = select_invoker(settings, Path.home())
+    if invoke is None:
+        log.warning("Codex 전용 모드에서는 HUB_OPERATOR_ALLOW_CODEX=true 일 때만 운영자가 판단합니다 — 대기합니다")
     sessions, skip = make_sessionmaker(settings.database_url), 0
     while True:
-        if settings.operator_enabled and skip == 0:
+        if invoke is not None and settings.operator_enabled and skip == 0:
             try:
                 with sessions() as db:
                     skip = cycle(db, datetime.now(timezone.utc), settings, invoke)
