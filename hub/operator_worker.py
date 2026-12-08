@@ -12,6 +12,7 @@ from pathlib import Path
 from hub.config import Settings
 from hub.db.session import make_sessionmaker
 from hub.services import operator
+from hub.services import router
 
 log = logging.getLogger("research-hub-operator")
 ALLOWED_TOOLS = "Bash,Read,Glob,Grep"
@@ -126,17 +127,33 @@ def invoker(settings: Settings, home: Path | None = None) -> operator.Invoke:
 
 def cycle(db, now: datetime, settings: Settings, invoke: operator.Invoke) -> int:
     """Returns how many cycles to skip before the next look (0 normally)."""
+    codex_only = router.forced_provider() == "codex"
+    model = f"codex/{settings.operator_codex_model or 'default'}" if codex_only else settings.operator_model
     try:
-        row = operator.run_once(db, now, invoke, settings.operator_model,
+        row = operator.run_once(db, now, invoke, model,
                                 Path(settings.operator_state_dir).expanduser(),
                                 timedelta(minutes=settings.operator_after_minutes), settings.operator_limit,
                                 settings.offline_after_seconds)
     except operator.OperatorLoginExpired as exc:
-        log.error("%s (%s)", operator.LOGIN_HELP, exc)
+        help_text = "허브 머신에서 codex login 이 필요합니다" if codex_only else operator.LOGIN_HELP
+        log.error("%s (%s)", help_text, exc)
         return LOGIN_BACKOFF_CYCLES
     if row is not None:
         log.info("작업 %s: %s → %s", row.task_id, row.action, row.status)
     return 0
+
+
+def select_invoker(settings: Settings, home: Path) -> operator.Invoke:
+    label = f"codex/{settings.operator_codex_model or 'default'}"
+    if router.forced_provider() == "codex":
+        codex = codex_invoker(settings, home)
+
+        def invoke(prompt: str, result_path: str) -> tuple[dict | None, str | None]:
+            result, error = codex(prompt, result_path)
+            return ({**result, MODEL_KEY: label} if result is not None else None), error
+
+        return invoke
+    return with_fallback(invoker(settings, home), codex_invoker(settings, home), label)
 
 
 def main() -> int:
@@ -144,8 +161,7 @@ def main() -> int:
     settings = Settings()
     if not settings.operator_enabled:
         log.warning("HUB_OPERATOR_ENABLED=false — 운영자를 끈 상태로 대기합니다")
-    label = f"codex/{settings.operator_codex_model or 'default'}"
-    invoke = with_fallback(invoker(settings), codex_invoker(settings, Path.home()), label)
+    invoke = select_invoker(settings, Path.home())
     sessions, skip = make_sessionmaker(settings.database_url), 0
     while True:
         if settings.operator_enabled and skip == 0:
