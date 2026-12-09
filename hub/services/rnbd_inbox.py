@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping
@@ -148,7 +149,8 @@ def _register(db: Session, reader: GmailReader, message: dict, store_dir: Path) 
     total = 0
     for part in parts:
         att_id = (part.get("body") or {}).get("attachmentId")
-        filename = os.path.basename((part.get("filename") or "").replace("\\", "/"))[:255]
+        raw_name = unicodedata.normalize("NFC", part.get("filename") or "")
+        filename = os.path.basename(raw_name.replace("\\", "/"))[:255]
         ext = _extension(filename, part.get("mimeType", ""))
         if not att_id or not filename or ext is None:
             continue

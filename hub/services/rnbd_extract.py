@@ -8,6 +8,7 @@ import csv
 import logging
 import re
 import shutil
+import unicodedata
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -77,7 +78,7 @@ class Unreadable(ValueError):
 
 def safe_name(filename: str) -> str:
     """프롬프트와 원문 위치에 쓰는 이름. 따옴표·괄호류·줄바꿈을 지워 지시문 경계를 넘지 못하게 한다."""
-    base = Path(filename.replace("\\", "/")).name
+    base = unicodedata.normalize("NFC", Path(filename.replace("\\", "/")).name)
     return _UNSAFE_NAME.sub("_", base).strip(" ._")[:100] or "첨부"
 
 
@@ -213,6 +214,7 @@ def _warnings(extraction: Extraction) -> list[str]:
 
 def _source(ref: str, files: list[WorkFile]) -> str | None:
     """원래 이름으로 시작하면 그대로, 폴더 안 이름(attachment-1.pdf)으로 시작하면 원래 이름으로 바꾼다."""
+    ref = unicodedata.normalize("NFC", ref)  # 맥에서 온 첨부 이름은 한글 자모가 풀린 NFD 일 때가 있다
     if ref.startswith(tuple(f.original for f in files) + ("mail.txt",)):
         return ref
     for f in files:
