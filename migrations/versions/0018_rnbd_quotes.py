@@ -38,6 +38,7 @@ def upgrade() -> None:
         sa.Column('extracted_by', sa.String(64), nullable=True),
         sa.Column('extracted_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('error', sa.Text(), nullable=True),
+        sa.Column('extract_attempts', sa.Integer(), server_default='0', nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.CheckConstraint("status IN ('received', 'extracted', 'failed', 'reviewed')", name='quote_status_valid'),
     )
