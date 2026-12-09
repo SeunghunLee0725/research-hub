@@ -168,3 +168,15 @@ def test_a_reply_with_a_new_file_is_a_new_quote(db, tmp_path):
     fake = FakeGmail([_message("m9"), _message("m10")], {"att-m9-0": PDF, "att-m10-0": PDF + b" rev2"})
     ingest(db, _reader(fake), tmp_path, NOW)
     assert [q.status for q in db.query(Quote).order_by(Quote.id)] == ["received", "received"]
+
+
+def test_the_inbox_process_loads_every_table_its_rows_point_at():
+    """수신함은 별도 프로세스라 다른 모듈이 테이블을 미리 불러 주지 않는다."""
+    import subprocess
+    import sys
+    code = ("import hub.rnbd_inbox_worker\n"
+            "from hub.db.rnbd_quotes import Quote, QuoteLine\n"
+            "print([fk.column.table.name for t in (Quote.__table__, QuoteLine.__table__) for fk in t.foreign_keys])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-500:]
+    assert "products" in out.stdout and "work_bom_lines" in out.stdout
