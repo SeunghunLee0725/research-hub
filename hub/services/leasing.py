@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from hub.db.models import GATE_KINDS, Event, Node, Project, Step, Task
 from hub.services.pipeline import validate_result
+from hub.services import router
 
 LEASE = timedelta(minutes=10)
 
@@ -21,6 +22,9 @@ def node_labels(node: Node) -> list[str]:
 def lease_step(db: Session, node: Node, now: datetime) -> Step | None:
     labels = node_labels(node)
     models = [m for m in ("claude", "codex") if m in labels] + ["none"]
+    forced = router.forced_provider()
+    if forced:
+        models = ["none"] + (["claude", "codex"] if forced in models else [])
     step = db.scalar(
         select(Step).join(Task, Task.id == Step.task_id).join(Project, Project.id == Task.project_id)
         .where(Step.status == "pending", or_(Step.not_before.is_(None), Step.not_before <= now),
@@ -34,6 +38,8 @@ def lease_step(db: Session, node: Node, now: datetime) -> Step | None:
     if step is None:
         return None
     task = db.get(Task, step.task_id)
+    if forced and step.model != "none":
+        step.model = forced
     task.node_id = task.node_id or node.id
     step.status, step.node_id, step.lease_until, step.started_at = "leased", node.id, now + LEASE, now
     db.add(Event(task_id=task.id, step_id=step.id, message=f"{step.kind} 단계 시작 ({node.name})"))

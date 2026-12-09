@@ -14,15 +14,15 @@ ACTIONS = """- retry: 멈춘 단계를 다시 돌린다. model 로 레인을 지
   사람이 해야 할 일이 있으면 human_message 에 머신 이름과 명령까지 정확히 적는다(예: "spark-dbb1 에서 `claude login` 실행").
 - escalate: 연구 판단·예산·데이터 삭제처럼 사람만 결정할 수 있을 때만. human_message 에 결정할 내용을 적는다."""
 
-RULES = """- 조사만 한다. 파일 수정, 서비스 재시작, git push, 작업 디렉터리 변경, 비밀값(.env·토큰) 출력은 하지 않는다.
-- 이 머신이 허브다. 볼 수 있는 것: `journalctl --user -u research-hub-agent -u research-hub-scheduler --since "-2h"`,
-  이 머신에 있는 프로젝트 작업 디렉터리의 로그·결과 파일(.research-hub/steps/<id>/), 다른 머신은 ssh 가 되면 같은 경로.
-  ssh 가 안 되면 아래 허브 기록만으로 판단하고 그렇게 밝힌다.
+RULES = """- 조사만 한다. 쓸 수 있는 도구는 읽기(Read·Glob·Grep)뿐이다. 명령 실행·파일 수정·네트워크 접속은 할 수 없다.
+- 비밀값(.env·토큰·비밀번호)이 담긴 파일은 열지 않고, 답에 옮겨 적지 않는다.
+- 볼 수 있는 것: 아래 허브 기록, 이 머신에 있는 프로젝트 작업 디렉터리의 로그·결과 파일(.research-hub/steps/<id>/).
+  다른 머신의 파일은 볼 수 없다. 허브 기록만으로 판단했으면 그렇게 밝힌다.
 - 같은 실패가 반복됐다면 이전 운영자 판단과 다른 조치를 고른다. 같은 조치를 다시 내지 않는다.
 - 로그인 만료(auth)·사용량 한도는 작업 문제가 아니다: 다른 레인이 살아 있으면 retry(model=그 레인), 아니면 wait + human_message.
 - 사람 제출·사람 판정을 기다리는 방안은 내지 않는다(연구 판단은 에이전트에게 맡겨져 있다). 사람에게 넘기는 것은 로그인·하드웨어·예산 같은 운영 문제뿐이다.
 - diagnosis 는 로그·기록에서 확인한 사실로 쓰고, 추측이면 그렇게 밝힌다. 한국어로 쓴다.
-- 끝나면 반드시 결과 파일에 JSON 하나만 쓴다. 다른 형식·다른 경로는 실패로 처리된다."""
+- 마지막 답은 아래 형식의 JSON 객체 하나로 끝낸다. JSON 이 없으면 실패로 처리된다."""
 
 
 def build_operator_prompt(context: dict, result_path: str) -> str:
@@ -39,6 +39,6 @@ def build_operator_prompt(context: dict, result_path: str) -> str:
 ## 규칙
 {RULES}
 
-결과 파일: {result_path}
+기록 번호: {result_path.rsplit("/", 1)[-1]}
 형식: {SCHEMA}
 """

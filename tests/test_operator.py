@@ -71,7 +71,7 @@ def test_nothing_to_do_when_no_task_is_stuck(db, world, tmp_path):
     assert _run(db, Canned(RETRY), tmp_path) is None
 
 
-def test_the_brief_carries_failures_machines_and_the_result_path(db, world, tmp_path):
+def test_the_brief_carries_failures_machines_and_the_answer_format(db, world, tmp_path):
     node, _, task = world
     _stuck(db, node, task)
     invoke = Canned(RETRY)
@@ -79,7 +79,9 @@ def test_the_brief_carries_failures_machines_and_the_result_path(db, world, tmp_
     prompt, result_path = invoke.prompts[0]
     assert "실행 오류" in prompt and "OAuth session expired" in prompt
     assert '"logged_out"' in prompt and "spark-dbb1" in prompt
-    assert result_path in prompt and result_path.startswith(str(tmp_path))
+    assert result_path.startswith(str(tmp_path))
+    assert result_path.rsplit("/", 1)[-1] in prompt and str(tmp_path) not in prompt  # 경로를 주지 않는다: 쓰지 않으므로
+    assert "JSON 객체 하나" in prompt
     assert "operator_limit" in prompt
 
 

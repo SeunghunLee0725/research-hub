@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     operator_enabled: bool = True
     operator_model: str = "claude-fable-5-1"
     operator_claude_bin: str | None = None  # default: ~/.local/bin/claude, else `claude` on PATH
+    # Lets Codex judge: as the fallback when the Claude login is dead, and at all in HUB_AI_PROVIDER=codex mode.
+    # Off by default: Codex runs a shell, and its read-only sandbox still reaches the docker socket and same-user files.
+    operator_allow_codex: bool = False
     operator_codex_bin: str | None = None  # fallback when the operator's Claude login fails; default ~/.npm-global/bin/codex
     operator_codex_model: str | None = None  # None: the Codex CLI default
     operator_oauth_token: str | None = None  # `claude setup-token`; lets the operator run when node logins expire

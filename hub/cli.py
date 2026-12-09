@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from datetime import datetime, timezone
 
 from hub.config import Settings
-from hub.db.models import PROJECT_KINDS, Node, Project, Task
+from hub.db.models import PROJECT_KINDS, Node, Project, Step, Task
 from hub.db.session import make_sessionmaker
 from hub.security import hash_password
 from hub.services import nodes, projects, tasks
@@ -46,6 +46,13 @@ def _parser() -> argparse.ArgumentParser:
     context.add_argument("path")
     approve = sub.add_parser("approve-start", help="작업 시작 승인")
     approve.add_argument("task_id", type=int)
+    disable = sub.add_parser("disable-node", help="노드에 작업을 배정하지 않는다(실행 중인 단계가 있으면 거부)")
+    disable.add_argument("name")
+    enable = sub.add_parser("enable-node", help="꺼 둔 노드를 다시 쓴다")
+    enable.add_argument("name")
+    pin = sub.add_parser("pin-project", help="프로젝트를 한 노드에 고정한다")
+    pin.add_argument("slug")
+    pin.add_argument("node")
     return parser
 
 
@@ -58,7 +65,8 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return 2
         print(hash_password(password))
         return 0
-    name = args.slug if args.command in ("add-project", "add-task", "set-context") else getattr(args, "name", None)
+    name = (args.slug if args.command in ("add-project", "add-task", "set-context", "pin-project")
+            else getattr(args, "name", None))
     if name is not None and not NAME_RE.fullmatch(name):
         print(f"이름 형식이 잘못됐습니다(소문자·숫자·하이픈): {name}", file=sys.stderr)
         return 2
@@ -92,8 +100,41 @@ def _run(db, args) -> int:
         return _approve_start(db, args.task_id)
     if args.command == "set-context":
         return _set_context(db, args.slug, args.path)
+    if args.command in ("disable-node", "enable-node"):
+        return _set_node_disabled(db, args.name, args.command == "disable-node")
+    if args.command == "pin-project":
+        return _pin_project(db, args.slug, args.node)
     projects.create_project(db, args.slug, args.name, args.workdir, _labels(args.node_labels), args.kind)
     print(f"프로젝트 등록: {args.slug}")
+    return 0
+
+
+def _set_node_disabled(db, name: str, disabled: bool) -> int:
+    node = db.scalar(select(Node).where(Node.name == name))
+    if node is None:
+        print(f"노드가 없습니다: {name}", file=sys.stderr)
+        return 1
+    busy = db.scalar(select(Step.id).where(Step.node_id == node.id, Step.status.in_(("leased", "running"))).limit(1))
+    if disabled and busy is not None:
+        print(f"{name} 에서 실행 중인 단계가 있습니다(#{busy}). 끝난 뒤 다시 실행하세요.", file=sys.stderr)
+        return 1
+    node.disabled = disabled
+    db.commit()
+    print(f"노드 {'끔' if disabled else '켬'}: {name}")
+    return 0
+
+
+def _pin_project(db, slug: str, node_name: str) -> int:
+    project = db.scalar(select(Project).where(Project.slug == slug))
+    if project is None:
+        print(f"프로젝트가 없습니다: {slug}", file=sys.stderr)
+        return 1
+    if db.scalar(select(Node).where(Node.name == node_name, Node.disabled.is_(False))) is None:
+        print(f"쓸 수 있는 노드가 아닙니다: {node_name}", file=sys.stderr)
+        return 1
+    project.node_selector = [f"node:{node_name}"]
+    db.commit()
+    print(f"{slug} → {node_name}")
     return 0
 
 

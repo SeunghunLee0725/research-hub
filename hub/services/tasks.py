@@ -114,6 +114,7 @@ def rerun_failed_step(db: Session, task: Task, failed: Step, now: datetime, note
     from hub.services import router
     from hub.services.scheduler import _new_step, available_models, quota_usage
 
+    model = router.forced_provider() or model
     last = db.scalar(select(Step).where(Step.task_id == task.id).order_by(Step.seq.desc()).limit(1))
     task.status = "running"
     if (failed.input or {}).get("prompt"):

@@ -63,6 +63,17 @@ deploy/install_agent.sh http://<hub-tailscale-ip>:8020 <token>
 uv run python -m hub.cli add-project plasma-kg "플라즈마 KG" /path/to/workdir --node-labels gpu
 ```
 
+## Codex 전용 실행
+
+허브 `.env`에 `HUB_AI_PROVIDER=codex`를 설정하고 허브·스케줄러·운영자 서비스를 재시작한다.
+systemd 유닛의 `EnvironmentFile`을 통해 모든 허브 프로세스에 적용된다. CLI로 직접 실행할 때도
+이 환경변수를 전달해야 한다. 기본값 `auto`는 기존 Claude/Codex 자동 라우팅이다.
+Codex 전용 모드에서는 모든 AI 단계와 운영자 판단이 Codex를 사용하며, 할당량·로그인 오류가 나도
+Claude로 전환하지 않는다. 실행 중인 단계는 유지하며, 기존 대기 단계와 이후 재시도는
+노드에 할당할 때 Codex로 변경한다. Codex 라벨이 없는 노드에는 AI 단계를 할당하지 않는다.
+운영자는 이 모드에서 `HUB_OPERATOR_ALLOW_CODEX=true` 일 때만 판단한다. Codex 는 읽기 전용 샌드박스에서도 셸을 쓰고
+docker 소켓과 같은 사용자의 파일에 닿기 때문이다(Claude 운영자는 읽기 도구만 쓴다). 자세한 사정은 `deploy/hub-host-no-tasks.md`.
+
 ## 테스트
 
 ```bash

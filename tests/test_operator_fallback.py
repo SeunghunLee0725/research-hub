@@ -40,9 +40,9 @@ def test_the_decision_records_the_model_that_judged(db, world, tmp_path):  # noq
     assert db.query(OperatorDecision).one().model == "codex/gpt-5.6-sol"
 
 
-def test_codex_command_can_write_its_answer_and_reach_the_machines():
-    cmd = operator_worker.build_codex_command("/c", "gpt-5.6-sol", "/state")
+def test_codex_command_saves_its_answer_without_write_access():
+    cmd = operator_worker.build_codex_command("/c", "gpt-5.6-sol", "/state", "/state/r.json")
     assert cmd[:4] == ["/c", "exec", "-m", "gpt-5.6-sol"]
-    assert "workspace-write" in cmd and "sandbox_workspace_write.network_access=true" in cmd
+    assert cmd[cmd.index("-s") + 1] == "read-only" and cmd[cmd.index("-o") + 1] == "/state/r.json"
     assert cmd[cmd.index("-C") + 1] == "/state" and cmd[-1] == "-"
     assert "danger-full-access" not in cmd

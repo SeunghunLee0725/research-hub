@@ -227,7 +227,8 @@ def _call_failed(db: Session, task: Task, model: str, error: str) -> OperatorDec
 
 
 def _login_expired(db: Session, task: Task, model: str, error: str) -> None:
-    db.add(Event(task_id=task.id, level="warn", message=f"운영자({model}) 호출 불가: {LOGIN_HELP} ({error[:120]})"))
+    help_text = "허브 머신에서 codex login 이 필요합니다" if model.startswith("codex/") else LOGIN_HELP
+    db.add(Event(task_id=task.id, level="warn", message=f"운영자({model}) 호출 불가: {help_text} ({error[:120]})"))
     db.commit()
     raise OperatorLoginExpired(error)
 
