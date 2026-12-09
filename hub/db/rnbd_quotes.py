@@ -14,7 +14,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 import hub.db.rnbd  # noqa: F401  products·work_bom_lines 를 가리키는 외래 키가 있어 함께 불러온다
 from hub.db.models import Base, _in
 
-QUOTE_STATUSES = ("received", "extracted", "failed", "reviewed", "duplicate")
+QUOTE_STATUSES = ("received", "extracted", "failed", "reviewed", "duplicate", "no_quote")
+LINE_KINDS = ("item", "discount", "fee")
 
 
 class Quote(Base):
@@ -56,8 +57,10 @@ class QuoteAttachment(Base):
 class QuoteLine(Base):
     __tablename__ = "quote_lines"
     __table_args__ = (
-        CheckConstraint("unit_price IS NULL OR unit_price >= 0", name="quote_line_price_valid"),
-        CheckConstraint("amount IS NULL OR amount >= 0", name="quote_line_amount_valid"),
+        CheckConstraint(_in("kind", LINE_KINDS), name="quote_line_kind_valid"),
+        # 할인 줄만 음수가 될 수 있다
+        CheckConstraint("unit_price IS NULL OR unit_price >= 0 OR kind = 'discount'", name="quote_line_price_valid"),
+        CheckConstraint("amount IS NULL OR amount >= 0 OR kind = 'discount'", name="quote_line_amount_valid"),
         CheckConstraint("qty IS NULL OR qty > 0", name="quote_line_qty_valid"),
         CheckConstraint("currency ~ '^[A-Z]{3}$'", name="quote_line_currency_valid"),
         CheckConstraint("length(source_ref) > 0", name="quote_line_has_source"),
@@ -66,6 +69,7 @@ class QuoteLine(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     quote_id: Mapped[int] = mapped_column(ForeignKey("quotes.id", ondelete="CASCADE"))
     line_no: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(10), default="item", server_default="item")
     item_name: Mapped[str] = mapped_column(String(300))
     spec: Mapped[str | None] = mapped_column(Text)
     qty: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
