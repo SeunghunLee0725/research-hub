@@ -1,0 +1,13 @@
+[Unit]
+Description=research-hub R&BD AI approval bot (gate passes, mail and sharing wait for a button press)
+After=research-hub.service
+
+[Service]
+WorkingDirectory=%h/research-hub
+EnvironmentFile=%h/research-hub/.env
+ExecStart=%h/.local/bin/uv run --frozen python -m hub.rnbd_bot_worker
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
