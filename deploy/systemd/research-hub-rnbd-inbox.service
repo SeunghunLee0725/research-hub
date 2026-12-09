@@ -9,7 +9,6 @@ ExecStart=%h/.local/bin/uv run --frozen python -m hub.rnbd_inbox_worker
 Restart=on-failure
 RestartSec=60
 NoNewPrivileges=yes
-PrivateTmp=yes
 MemoryMax=2G
 CPUQuota=200%
 
