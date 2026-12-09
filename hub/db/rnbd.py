@@ -56,6 +56,8 @@ class Gate(Base):
         CheckConstraint(_in("code", GATE_CODES), name="gate_code_valid"),
         CheckConstraint(_in("status", GATE_STATUSES), name="gate_status_valid"),
         CheckConstraint("status <> 'passed' OR passed_at IS NOT NULL", name="gate_passed_has_time"),
+        # 게이트는 사람의 승인으로만 통과한다. 승인 기록은 지울 수 없다(RESTRICT).
+        CheckConstraint("status <> 'passed' OR approval_id IS NOT NULL", name="gate_passed_has_approval"),
         UniqueConstraint("product_id", "code", name="one_gate_per_code"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -64,7 +66,7 @@ class Gate(Base):
     status: Mapped[str] = mapped_column(String(8), default="open", server_default="open")
     criteria: Mapped[str | None] = mapped_column(Text)
     passed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    approval_id: Mapped[int | None] = mapped_column(ForeignKey("action_approvals.id", ondelete="SET NULL"))
+    approval_id: Mapped[int | None] = mapped_column(ForeignKey("action_approvals.id", ondelete="RESTRICT"))
 
 
 class Requirement(Base):

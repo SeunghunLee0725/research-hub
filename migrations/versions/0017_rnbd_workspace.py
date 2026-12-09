@@ -77,11 +77,12 @@ def upgrade() -> None:
         sa.Column('status', sa.String(8), server_default='open', nullable=False),
         sa.Column('criteria', sa.Text(), nullable=True),
         sa.Column('passed_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('approval_id', sa.Integer(), sa.ForeignKey('action_approvals.id', ondelete='SET NULL'),
+        sa.Column('approval_id', sa.Integer(), sa.ForeignKey('action_approvals.id', ondelete='RESTRICT'),
                   nullable=True),
         sa.CheckConstraint("code IN ('G1', 'G2', 'G3', 'G4', 'G5')", name='gate_code_valid'),
         sa.CheckConstraint("status IN ('open', 'passed')", name='gate_status_valid'),
         sa.CheckConstraint("status <> 'passed' OR passed_at IS NOT NULL", name='gate_passed_has_time'),
+        sa.CheckConstraint("status <> 'passed' OR approval_id IS NOT NULL", name='gate_passed_has_approval'),
         sa.UniqueConstraint('product_id', 'code', name='one_gate_per_code'),
     )
     op.create_table(
