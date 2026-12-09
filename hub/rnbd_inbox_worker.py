@@ -26,7 +26,8 @@ def reader_from(settings: Settings, post: FormPost | None = None) -> GmailReader
     def access_token() -> str:
         return refresh_access_token(settings.gmail_client_id, settings.gmail_client_secret,
                                     settings.gmail_refresh_token, post=post)
-    return GmailReader(call=gmail_call(access_token), label=settings.gmail_label)
+    return GmailReader(call=gmail_call(access_token), label=settings.gmail_label,
+                       extra_query=settings.gmail_extra_query)
 
 
 def extract_command(binary: str, model: str) -> list[str]:

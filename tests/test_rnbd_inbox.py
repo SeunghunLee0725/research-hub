@@ -148,3 +148,23 @@ def test_stored_files_and_folders_are_owner_only(db, tmp_path):
     att = db.query(QuoteAttachment).one()
     assert stat.S_IMODE(Path(att.stored_path).stat().st_mode) == 0o600
     assert stat.S_IMODE(Path(att.stored_path).parent.stat().st_mode) == 0o700
+
+
+def test_extra_query_narrows_the_label(db, tmp_path):
+    fake = FakeGmail([], {})
+    ingest(db, GmailReader(call=fake, label="견적", extra_query="-from:q-solutions.net"), tmp_path, NOW)
+    assert fake.calls[0][1]["q"] == "label:견적 -in:spam -in:trash -from:q-solutions.net"
+
+
+def test_a_reply_carrying_the_same_quote_file_is_marked_duplicate(db, tmp_path):
+    fake = FakeGmail([_message("m7"), _message("m8", subject="RE: [견적] MOX 센서")],
+                     {"att-m7-0": PDF, "att-m8-0": PDF})
+    ingest(db, _reader(fake), tmp_path, NOW)
+    first, reply = db.query(Quote).order_by(Quote.id).all()
+    assert first.status == "received" and reply.status == "duplicate"
+
+
+def test_a_reply_with_a_new_file_is_a_new_quote(db, tmp_path):
+    fake = FakeGmail([_message("m9"), _message("m10")], {"att-m9-0": PDF, "att-m10-0": PDF + b" rev2"})
+    ingest(db, _reader(fake), tmp_path, NOW)
+    assert [q.status for q in db.query(Quote).order_by(Quote.id)] == ["received", "received"]

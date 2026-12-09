@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     gmail_client_secret: str | None = Field(default=None, repr=False)
     gmail_refresh_token: str | None = Field(default=None, repr=False)
     gmail_label: str = "견적"
+    gmail_extra_query: str = ""  # 예: "-from:q-solutions.net" 로 우리 쪽 회신·내부 메일 제외
     quote_store_dir: str = "~/.local/share/research-hub/quotes"
     inbox_every_seconds: int = 300
     rnbd_extract_model: str = "claude-opus-5-5"

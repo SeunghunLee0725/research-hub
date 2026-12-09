@@ -85,8 +85,8 @@ def _extension(filename: str, mime: str) -> str | None:
 
 class GmailReader:
     def __init__(self, call: GmailCall, label: str, max_attachment_bytes: int = _MAX_ATTACHMENT_BYTES,
-                 max_mail_bytes: int = _MAX_MAIL_BYTES, max_listed: int = _MAX_LISTED):
-        self._call, self.label = call, label
+                 max_mail_bytes: int = _MAX_MAIL_BYTES, max_listed: int = _MAX_LISTED, extra_query: str = ""):
+        self._call, self.label, self.extra_query = call, label, extra_query.strip()
         self.max_attachment_bytes, self.max_mail_bytes, self._max_listed = (max_attachment_bytes, max_mail_bytes,
                                                                             max_listed)
 
@@ -97,7 +97,8 @@ class GmailReader:
         ids: list[str] = []
         token = None
         while len(ids) < self._max_listed:
-            params = {"q": f"label:{self.label} -in:spam -in:trash", "maxResults": 100}
+            query = f"label:{self.label} -in:spam -in:trash" + (f" {self.extra_query}" if self.extra_query else "")
+            params = {"q": query, "maxResults": 100}
             body = self._call("users/me/messages", {**params, "pageToken": token} if token else params)
             ids.extend(m["id"] for m in body.get("messages") or [])
             token = body.get("nextPageToken")
@@ -167,7 +168,15 @@ def _register(db: Session, reader: GmailReader, message: dict, store_dir: Path) 
         seen.add(digest)
         db.add(QuoteAttachment(quote_id=quote.id, filename=filename, mime_type=part.get("mimeType", "")[:128],
                                sha256=digest, size_bytes=len(data), stored_path=str(path)))
+    if seen and _all_seen_before(db, quote.id, seen):
+        quote.status = "duplicate"  # 회신에 같은 견적서가 다시 붙어 온 경우: 다시 추출하지 않는다
     return quote
+
+
+def _all_seen_before(db: Session, quote_id: int, digests: set[str]) -> bool:
+    earlier = set(db.scalars(select(QuoteAttachment.sha256).where(QuoteAttachment.sha256.in_(digests),
+                                                                  QuoteAttachment.quote_id != quote_id)))
+    return digests <= earlier
 
 
 def ingest(db: Session, reader: GmailReader, store_dir: Path, now: datetime) -> int:

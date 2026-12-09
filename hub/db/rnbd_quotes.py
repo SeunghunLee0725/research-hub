@@ -13,7 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from hub.db.models import Base, _in
 
-QUOTE_STATUSES = ("received", "extracted", "failed", "reviewed")
+QUOTE_STATUSES = ("received", "extracted", "failed", "reviewed", "duplicate")
 
 
 class Quote(Base):

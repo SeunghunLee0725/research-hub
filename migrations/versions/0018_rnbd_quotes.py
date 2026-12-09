@@ -40,7 +40,7 @@ def upgrade() -> None:
         sa.Column('error', sa.Text(), nullable=True),
         sa.Column('extract_attempts', sa.Integer(), server_default='0', nullable=False),
         sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.CheckConstraint("status IN ('received', 'extracted', 'failed', 'reviewed')", name='quote_status_valid'),
+        sa.CheckConstraint("status IN ('received', 'extracted', 'failed', 'reviewed', 'duplicate')", name='quote_status_valid'),
     )
     op.create_table(
         'quote_attachments',
