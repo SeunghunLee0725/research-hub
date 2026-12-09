@@ -128,3 +128,31 @@ def test_contract_against_a_running_erp():
     with pytest.raises(ErpError) as err:
         client.get("/v1/research/projects/1/members")
     assert err.value.status is None  # 허용 목록에서 먼저 막힌다
+
+
+@pytest.mark.parametrize("path", ["/v1/research/projects\n", "/v1/research/projects/١"])
+def test_allow_list_rejects_trailing_newlines_and_non_ascii_digits(path):
+    fetch = FakeFetch()
+    with pytest.raises(ErpError):
+        _client(fetch).get(path)
+    assert fetch.calls == []
+
+
+def test_error_message_does_not_echo_the_response_body():
+    with pytest.raises(ErpError) as err:
+        _client(FakeFetch(status=500, body=b'{"salary": 9000000}')).get("/v1/research/projects")
+    assert "9000000" not in str(err.value) and err.value.status == 500
+
+
+def test_list_params_are_repeated():
+    fetch = FakeFetch()
+    _client(fetch).get("/v1/manufacturing/items", {"type": ["RAW", "PART"]})
+    assert fetch.calls[0][0].endswith("?type=RAW&type=PART")
+
+
+def test_redirects_are_refused_so_the_token_stays_with_the_erp():
+    from hub.services.erp_client import _NoRedirect
+    import urllib.request
+    handler = _NoRedirect()
+    req = urllib.request.Request("https://erp.example/api/v1/research/projects")
+    assert handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/") is None

@@ -41,9 +41,8 @@ ALLOWED_PATHS = (
     "/v1/manufacturing/purchase-orders",
     "/v1/manufacturing/purchase-orders/{id}/lines",
 )
-_ALLOWED = tuple(re.compile("^" + re.escape(p).replace(re.escape("{id}"), r"\d+") + "$") for p in ALLOWED_PATHS)
+_ALLOWED = tuple(re.compile(re.escape(p).replace(re.escape("{id}"), "[0-9]+")) for p in ALLOWED_PATHS)
 _LOCAL_HOSTS = {"localhost", "127.0.0.1"}
-_MAX_ERROR_BODY = 300
 
 
 class ErpError(Exception):
@@ -52,15 +51,33 @@ class ErpError(Exception):
         self.status = status
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """리다이렉트를 따라가면 토큰이 다른 주소로 실려 간다. 3xx 는 오류로 돌려준다."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _urllib_fetch(url: str, headers: Mapping[str, str], timeout: float) -> tuple[int, bytes]:
     request = urllib.request.Request(url, headers=dict(headers), method="GET")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
     except urllib.error.URLError as e:
         raise ErpError(f"ERP 에 연결하지 못했습니다: {e.reason}") from None
+
+
+def _error_code(text: str) -> str:
+    try:
+        body = json.loads(text)
+    except json.JSONDecodeError:
+        return ""
+    code = body.get("error") or body.get("code") if isinstance(body, dict) else None
+    return f": {code}" if isinstance(code, str) and re.fullmatch(r"[A-Z_]{1,64}", code) else ""
 
 
 def canonical_sha256(data: Any) -> str:
@@ -84,16 +101,17 @@ class ErpClient:
         return f"ErpClient({self._base!r})"
 
     def get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
-        if not any(p.match(path) for p in _ALLOWED):
+        if not any(p.fullmatch(path) for p in _ALLOWED):
             raise ErpError(f"허용 목록에 없는 ERP 경로입니다: {path}")
         url = self._base + path
         if params:
-            url += "?" + urllib.parse.urlencode(params)
+            url += "?" + urllib.parse.urlencode(params, doseq=True)
         headers = {"Authorization": f"Bearer {self._token}", "Accept": "application/json"}
         status, body = self._fetch(url, headers, self._timeout)
         text = body.decode("utf-8", errors="replace")
         if status != 200:
-            raise ErpError(f"ERP {path} 응답 {status}: {text[:_MAX_ERROR_BODY]}", status)
+            # 본문에는 업무 데이터가 있을 수 있어 ERP 오류 코드만 옮긴다.
+            raise ErpError(f"ERP {path} 응답 {status}{_error_code(text)}", status)
         try:
             return json.loads(text)
         except json.JSONDecodeError:
