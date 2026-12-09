@@ -217,3 +217,10 @@ def test_without_bubblewrap_the_extractor_refuses_to_run(settings, monkeypatch):
     monkeypatch.setattr(rnbd_inbox_worker.shutil, "which", lambda name: None)
     answer, error = rnbd_inbox_worker.claude_invoker(settings)("prompt", "/tmp")
     assert answer is None and "bwrap" in error
+
+
+def test_inbox_unit_does_not_take_away_the_namespaces_bubblewrap_needs():
+    unit = Path("deploy/systemd/research-hub-rnbd-inbox.service").read_text()
+    # a user unit's PrivateTmp puts the worker in a namespace where bwrap cannot create its own
+    assert "PrivateTmp" not in unit and "PrivateUsers" not in unit
+    assert "NoNewPrivileges=yes" in unit
