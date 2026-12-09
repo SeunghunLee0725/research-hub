@@ -38,3 +38,9 @@ class Settings(BaseSettings):
     # HUB_ 접두사라 operator 가 부르는 모델 프로세스에는 넘어가지 않는다.
     erp_base_url: str | None = None
     erp_token: str | None = Field(default=None, repr=False)
+
+    # R&BD AI 승인 전용 봇(연구 알림 봇과 따로). 승인자는 쉼표로 나눈 텔레그램 사용자 id.
+    rnbd_telegram_bot_token: str | None = Field(default=None, repr=False)
+    rnbd_telegram_chat_id: str | None = None
+    rnbd_telegram_approver_ids: str | None = None
+    rnbd_approval_max_age_days: int = 3
