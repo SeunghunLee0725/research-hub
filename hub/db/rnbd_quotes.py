@@ -16,6 +16,7 @@ from hub.db.models import Base, _in
 
 QUOTE_STATUSES = ("received", "extracted", "failed", "reviewed", "duplicate", "no_quote")
 LINE_KINDS = ("item", "discount", "fee")
+LINE_REVIEWS = ("ok", "wrong")
 
 
 class Quote(Base):
@@ -58,6 +59,7 @@ class QuoteLine(Base):
     __tablename__ = "quote_lines"
     __table_args__ = (
         CheckConstraint(_in("kind", LINE_KINDS), name="quote_line_kind_valid"),
+        CheckConstraint("review IS NULL OR " + _in("review", LINE_REVIEWS), name="quote_line_review_valid"),
         # 할인 줄만 음수가 될 수 있다
         CheckConstraint("unit_price IS NULL OR unit_price >= 0 OR kind = 'discount'", name="quote_line_price_valid"),
         CheckConstraint("amount IS NULL OR amount >= 0 OR kind = 'discount'", name="quote_line_amount_valid"),
@@ -83,3 +85,7 @@ class QuoteLine(Base):
     # 원문 위치: "견적서.pdf p1 표1 3행" 처럼 사람이 원본에서 찾을 수 있게
     source_ref: Mapped[str] = mapped_column(Text)
     bom_line_id: Mapped[int | None] = mapped_column(ForeignKey("work_bom_lines.id", ondelete="SET NULL"))
+    # 사람이 원본과 대조한 결과. C-2 평가셋(금액 필드 오류 0건)의 근거가 된다
+    review: Mapped[str | None] = mapped_column(String(5))
+    review_note: Mapped[str | None] = mapped_column(Text)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

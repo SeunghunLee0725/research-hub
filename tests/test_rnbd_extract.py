@@ -224,3 +224,15 @@ def test_inbox_unit_does_not_take_away_the_namespaces_bubblewrap_needs():
     # a user unit's PrivateTmp puts the worker in a namespace where bwrap cannot create its own
     assert "PrivateTmp" not in unit and "PrivateUsers" not in unit
     assert "NoNewPrivileges=yes" in unit
+
+
+def test_a_quote_taken_out_of_the_queue_during_extraction_is_left_as_it_was(db, tmp_path):
+    quote = _quote(db, tmp_path)
+
+    def invoke(prompt, workdir):
+        db.execute(Quote.__table__.update().where(Quote.__table__.c.id == quote.id).values(status="reviewed"))
+        db.commit()
+        return GOOD, None
+    extract_pending(db, invoke, tmp_path / "work", "claude-x", NOW)
+    db.expire_all()
+    assert db.get(Quote, quote.id).status == "reviewed" and db.query(QuoteLine).count() == 0
