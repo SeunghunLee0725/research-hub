@@ -6,7 +6,9 @@ Claude 의 답은 스키마(음수 금지, 통화 코드, 원문 위치 필수)�
 """
 import csv
 import logging
+import re
 import shutil
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -24,12 +26,15 @@ log = logging.getLogger(__name__)
 # (prompt, workdir) -> (parsed answer, error)
 Invoke = Callable[[str, str], tuple[dict | None, str | None]]
 MAX_ATTEMPTS = 3
-_DIRECT = {".pdf", ".csv", ".png", ".jpg", ".jpeg", ".txt"}
+MAX_SHEETS, MAX_SHEET_ROWS, MAX_SHEET_COLS = 10, 2000, 50
+_MAX_XLSX_UNZIPPED, _MAX_XLSX_ENTRIES = 50 * 1024 * 1024, 500
+_DIRECT = {".pdf", ".csv", ".png", ".jpg", ".jpeg"}
+_UNSAFE_NAME = re.compile(r"[^\w .()\-]+")
 
 
 class ExtractedLine(BaseModel):
     item_name: str = Field(min_length=1, max_length=300)
-    spec: str | None = None
+    spec: str | None = Field(default=None, max_length=500)
     qty: Decimal | None = Field(default=None, gt=0)
     unit: str | None = Field(default=None, max_length=16)
     unit_price: Decimal | None = Field(default=None, ge=0)
@@ -38,12 +43,22 @@ class ExtractedLine(BaseModel):
     vat_included: bool | None = None
     moq: Decimal | None = Field(default=None, gt=0)
     lead_time_days: int | None = Field(default=None, ge=0)
-    source_ref: str = Field(min_length=1)
+    source_ref: str = Field(min_length=1, max_length=300)
 
 
 class Extraction(BaseModel):
     supplier_name: str | None = Field(default=None, max_length=200)
     lines: list[ExtractedLine] = Field(min_length=1)
+
+
+class Unreadable(ValueError):
+    """첨부를 읽을 수 있는 형태로 만들 수 없다. 다시 시도해도 같다."""
+
+
+def safe_name(filename: str) -> str:
+    """프롬프트와 원문 위치에 쓰는 이름. 따옴표·괄호류·줄바꿈을 지워 지시문 경계를 넘지 못하게 한다."""
+    base = Path(filename.replace("\\", "/")).name
+    return _UNSAFE_NAME.sub("_", base).strip(" ._")[:100] or "첨부"
 
 
 @dataclass(frozen=True)
@@ -52,16 +67,28 @@ class WorkFile:
     readable: list[str] = field(default_factory=list)
 
 
+def _check_zip(src: Path) -> None:
+    try:
+        with zipfile.ZipFile(src) as archive:
+            entries = archive.infolist()
+    except zipfile.BadZipFile as exc:
+        raise Unreadable("엑셀 파일이 손상되었습니다") from exc
+    if len(entries) > _MAX_XLSX_ENTRIES or sum(e.file_size for e in entries) > _MAX_XLSX_UNZIPPED:
+        raise Unreadable("엑셀 파일 압축을 풀면 너무 큽니다")
+
+
 def _xlsx_to_csv(src: Path, stem: str, work: Path) -> list[str]:
     from openpyxl import load_workbook
+    _check_zip(src)
     names = []
     workbook = load_workbook(src, read_only=True, data_only=True)
     try:
-        for i, sheet in enumerate(workbook.worksheets, start=1):
+        for i, sheet in enumerate(workbook.worksheets[:MAX_SHEETS], start=1):
             name = f"{stem}.sheet{i}.csv"
             with open(work / name, "w", newline="", encoding="utf-8") as f:
                 writer = csv.writer(f)
-                for row in sheet.iter_rows(values_only=True):
+                rows = sheet.iter_rows(max_row=MAX_SHEET_ROWS, max_col=MAX_SHEET_COLS, values_only=True)
+                for row in rows:
                     writer.writerow(["" if v is None else v for v in row])
             names.append(name)
     finally:
@@ -82,7 +109,7 @@ def prepare_workdir(quote: Quote, base: Path, attachments: list[QuoteAttachment]
     for i, att in enumerate(rows, start=1):
         ext = Path(att.stored_path).suffix.lower()
         stem = f"attachment-{i}"
-        original = Path(att.filename.replace("\\", "/")).name
+        original = safe_name(att.filename)
         if ext == ".xlsx":
             readable = _xlsx_to_csv(Path(att.stored_path), stem, work)
         elif ext in _DIRECT:
@@ -91,6 +118,9 @@ def prepare_workdir(quote: Quote, base: Path, attachments: list[QuoteAttachment]
         else:
             readable = []
         files.append(WorkFile(original=original, readable=readable))
+    unreadable = [f.original for f in files if not f.readable]
+    if files and len(unreadable) == len(files):
+        raise Unreadable(f"읽을 수 있는 첨부가 없습니다: {', '.join(unreadable)}")
     return work, files
 
 
@@ -122,7 +152,7 @@ def build_prompt(files: list[WorkFile]) -> str:
 - VAT 포함 여부가 문서에 명시되지 않았으면 null.
 - 납기가 "3주"면 21, "발주 후 10일"이면 10.
 - currency 는 ISO 4217 세 글자(KRW, USD, EUR, JPY, CNY).
-- source_ref 는 모든 행에 반드시 쓴다.
+- source_ref 는 모든 행에 반드시 쓰고, 위 목록의 원래 이름 또는 mail.txt 로 시작한다.
 """
 
 
@@ -140,20 +170,39 @@ def _warnings(lines: list[ExtractedLine]) -> list[str]:
     return out
 
 
-def _apply(db: Session, quote: Quote, answer: dict, model: str, now: datetime) -> None:
+def _check_sources(extraction: Extraction, files: list[WorkFile]) -> None:
+    names = tuple(f.original for f in files) + ("mail.txt",)
+    for no, line in enumerate(extraction.lines, start=1):
+        if not line.source_ref.startswith(names):
+            raise ValueError(f"{no}행 source_ref 가 첨부 이름으로 시작하지 않습니다")
+
+
+def _apply(db: Session, quote: Quote, answer: dict, files: list[WorkFile], model: str, now: datetime) -> None:
     extraction = Extraction.model_validate(answer)
+    _check_sources(extraction, files)
     db.execute(delete(QuoteLine).where(QuoteLine.quote_id == quote.id))
     for no, line in enumerate(extraction.lines, start=1):
         db.add(QuoteLine(quote_id=quote.id, line_no=no, **line.model_dump()))
     quote.supplier_name = extraction.supplier_name
-    quote.extraction = {"answer": answer, "warnings": _warnings(extraction.lines)}
+    quote.extraction = {**extraction.model_dump(mode="json"), "warnings": _warnings(extraction.lines)}
     quote.extracted_by, quote.extracted_at = model, now
     quote.status, quote.error = "extracted", None
 
 
+def _fail(db: Session, quote_id: int, error: str, final: bool) -> None:
+    db.rollback()
+    quote = db.get(Quote, quote_id)
+    quote.extract_attempts += 1
+    quote.error = error[:2000]
+    if final or quote.extract_attempts >= MAX_ATTEMPTS:
+        quote.status = "failed"
+    db.commit()
+
+
 def _extract_one(db: Session, quote: Quote, invoke: Invoke, base: Path, model: str, now: datetime) -> None:
-    work, files = prepare_workdir(quote, base)
+    work = Path(base) / f"quote-{quote.id}"
     try:
+        work, files = prepare_workdir(quote, base)
         answer, error = invoke(build_prompt(files), str(work))
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -165,15 +214,14 @@ def _extract_one(db: Session, quote: Quote, invoke: Invoke, base: Path, model: s
         db.commit()
         return
     try:
-        _apply(db, quote, answer, model, now)
+        _apply(db, quote, answer, files, model, now)
     except ValidationError as exc:
-        db.rollback()
-        quote = db.get(Quote, quote.id)
-        quote.extract_attempts += 1
-        quote.status = "failed"
-        quote.error = f"스키마 불일치: {exc.error_count()}건 — " + "; ".join(
-            f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:5])
-        quote.extraction = {"answer": answer, "warnings": []}
+        _fail(db, quote.id, f"스키마 불일치: {exc.error_count()}건 — " + "; ".join(
+            f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:5]), final=True)
+        return
+    except ValueError as exc:
+        _fail(db, quote.id, f"스키마 불일치: {exc}", final=True)
+        return
     db.commit()
 
 
@@ -184,11 +232,15 @@ def extract_pending(db: Session, invoke: Invoke, base: Path, model: str, now: da
                              .order_by(Quote.id).limit(limit)))
     done = 0
     for quote in quotes:
+        quote_id = quote.id
         try:
             _extract_one(db, quote, invoke, Path(base), model, now)
-        except Exception:
-            db.rollback()
-            log.exception("견적 %s 추출 실패", quote.id)
+        except Unreadable as exc:
+            _fail(db, quote_id, str(exc), final=True)
             continue
-        done += db.get(Quote, quote.id).status == "extracted"
+        except Exception as exc:  # a crash still counts as an attempt, so one bad mail cannot block the queue
+            log.exception("견적 %s 추출 실패", quote_id)
+            _fail(db, quote_id, f"추출 중 오류: {type(exc).__name__}", final=False)
+            continue
+        done += db.get(Quote, quote_id).status == "extracted"
     return done

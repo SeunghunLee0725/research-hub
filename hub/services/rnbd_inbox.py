@@ -40,6 +40,8 @@ _EXT_BY_MIME = {
 _ALLOWED_EXT = set(_EXT_BY_MIME.values())
 _SAFE_EXT = re.compile(r"\.[a-z0-9]{1,5}")
 _MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+_MAX_MAIL_BYTES = 50 * 1024 * 1024
+_MAX_LISTED = 500
 
 
 def _form_post(url: str, form: Mapping[str, str]) -> dict:
@@ -83,33 +85,48 @@ def _extension(filename: str, mime: str) -> str | None:
 
 class GmailReader:
     def __init__(self, call: GmailCall, label: str, max_attachment_bytes: int = _MAX_ATTACHMENT_BYTES,
-                 max_results: int = 100):
+                 max_mail_bytes: int = _MAX_MAIL_BYTES, max_listed: int = _MAX_LISTED):
         self._call, self.label = call, label
-        self.max_attachment_bytes, self._max_results = max_attachment_bytes, max_results
+        self.max_attachment_bytes, self.max_mail_bytes, self._max_listed = (max_attachment_bytes, max_mail_bytes,
+                                                                            max_listed)
 
     def __repr__(self) -> str:
         return f"GmailReader(label={self.label!r})"
 
     def list_ids(self) -> list[str]:
-        body = self._call("users/me/messages", {"q": f"label:{self.label}", "maxResults": self._max_results})
-        return [m["id"] for m in body.get("messages") or []]
+        ids: list[str] = []
+        token = None
+        while len(ids) < self._max_listed:
+            params = {"q": f"label:{self.label} -in:spam -in:trash", "maxResults": 100}
+            body = self._call("users/me/messages", {**params, "pageToken": token} if token else params)
+            ids.extend(m["id"] for m in body.get("messages") or [])
+            token = body.get("nextPageToken")
+            if not token:
+                break
+        return ids[:self._max_listed]
 
     def get(self, message_id: str) -> dict:
-        return self._call(f"users/me/messages/{message_id}", {"format": "full"})
+        return self._call(f"users/me/messages/{_q(message_id)}", {"format": "full"})
 
     def attachment(self, message_id: str, attachment_id: str) -> bytes:
-        body = self._call(f"users/me/messages/{message_id}/attachments/{attachment_id}", {})
+        body = self._call(f"users/me/messages/{_q(message_id)}/attachments/{_q(attachment_id)}", {})
         return _decode(body["data"])
+
+
+def _q(segment: str) -> str:
+    return urllib.parse.quote(segment, safe="")
 
 
 def _store(data: bytes, ext: str, store_dir: Path) -> tuple[str, Path]:
     digest = hashlib.sha256(data).hexdigest()
     target = store_dir / digest[:2] / f"{digest}{ext}"
-    target.parent.mkdir(parents=True, exist_ok=True)
+    store_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target.parent.mkdir(exist_ok=True, mode=0o700)
     if not target.exists():
         tmp = target.with_suffix(target.suffix + ".tmp")
-        tmp.write_bytes(data)
-        os.chmod(tmp, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
         tmp.replace(target)
     return digest, target
 
@@ -127,6 +144,7 @@ def _register(db: Session, reader: GmailReader, message: dict, store_dir: Path) 
     db.add(quote)
     db.flush()
     seen: set[str] = set()
+    total = 0
     for part in parts:
         att_id = (part.get("body") or {}).get("attachmentId")
         filename = os.path.basename((part.get("filename") or "").replace("\\", "/"))[:255]
@@ -136,9 +154,13 @@ def _register(db: Session, reader: GmailReader, message: dict, store_dir: Path) 
         if (part["body"].get("size") or 0) > reader.max_attachment_bytes:
             log.warning("견적 %s 첨부 %s 이 너무 커서 건너뜁니다", message["id"], filename)
             continue
+        if total + (part["body"].get("size") or 0) > reader.max_mail_bytes:
+            log.warning("견적 %s 첨부 합계가 한도를 넘어 %s 부터 건너뜁니다", message["id"], filename)
+            break
         data = reader.attachment(message["id"], att_id)
-        if len(data) > reader.max_attachment_bytes:
-            continue
+        if len(data) > reader.max_attachment_bytes or total + len(data) > reader.max_mail_bytes:
+            break
+        total += len(data)
         digest, path = _store(data, ext, store_dir)
         if digest in seen:
             continue

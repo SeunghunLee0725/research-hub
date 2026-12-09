@@ -1,6 +1,7 @@
 """견적 수신함: 「견적」 라벨 메일만 읽기 전용으로 가져와 한 번만 등록하고, 첨부는 원본 그대로 보관한다."""
 import base64
 import hashlib
+from pathlib import Path
 
 
 from hub.db.rnbd_quotes import Quote, QuoteAttachment
@@ -47,7 +48,7 @@ def test_only_the_quote_label_is_listed(db, tmp_path):
     fake = FakeGmail([], {})
     ingest(db, _reader(fake), tmp_path, NOW)
     path, params = fake.calls[0]
-    assert path == "users/me/messages" and params["q"] == "label:견적"
+    assert path == "users/me/messages" and params["q"] == "label:견적 -in:spam -in:trash"
 
 
 def test_new_mail_becomes_a_quote_with_its_attachment_kept_by_hash(db, tmp_path):
@@ -123,3 +124,27 @@ def test_inbox_is_off_until_gmail_is_configured(settings):
     reader = reader_from(ready, post=lambda url, form: {"access_token": "ya29"})
     assert reader is not None and reader.label == "견적"
     assert "GOCSPX-zz9" not in repr(ready) and "1//rt-zz9" not in repr(ready)
+
+
+def test_listing_follows_pages(db, tmp_path):
+    pages = {None: {"messages": [{"id": "a"}], "nextPageToken": "p2"}, "p2": {"messages": [{"id": "b"}]}}
+
+    def call(path, params):
+        return pages[params.get("pageToken")]
+    assert GmailReader(call=call, label="견적").list_ids() == ["a", "b"]
+
+
+def test_a_mail_with_too_many_attachment_bytes_keeps_only_what_fits(db, tmp_path):
+    atts = tuple((f"q{i}.pdf", "application/pdf", b"%PDF" + bytes([i]) * 4) for i in range(3))
+    fake = FakeGmail([_message("m5", attachments=atts)], {f"att-m5-{i}": atts[i][2] for i in range(3)})
+    ingest(db, GmailReader(call=fake, label="견적", max_mail_bytes=17), tmp_path, NOW)
+    assert db.query(QuoteAttachment).count() == 2
+
+
+def test_stored_files_and_folders_are_owner_only(db, tmp_path):
+    import stat
+    fake = FakeGmail([_message("m6")], {"att-m6-0": PDF})
+    ingest(db, _reader(fake), tmp_path / "store", NOW)
+    att = db.query(QuoteAttachment).one()
+    assert stat.S_IMODE(Path(att.stored_path).stat().st_mode) == 0o600
+    assert stat.S_IMODE(Path(att.stored_path).parent.stat().st_mode) == 0o700

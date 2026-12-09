@@ -1,6 +1,8 @@
 """R&BD AI 견적 수신함 프로세스: 몇 분마다 「견적」 라벨 메일을 가져와 등록하고, Claude 로 품목을 뽑는다."""
 import json
 import logging
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -9,7 +11,7 @@ from pathlib import Path
 
 from hub.config import Settings
 from hub.db.session import make_sessionmaker
-from hub.operator_worker import DENIED_TOOLS, _cli_error, _environment, _final_message, claude_bin
+from hub.operator_worker import DENIED_TOOLS, _cli_error, _final_message, claude_bin
 from hub.services.rnbd_extract import Invoke, extract_pending
 from hub.services.rnbd_inbox import FormPost, GmailReader, gmail_call, ingest, refresh_access_token
 
@@ -48,14 +50,39 @@ def parse_answer(stdout: str) -> dict | None:
     return found
 
 
+_SANDBOX_WORK = "/tmp/work"
+
+
+def sandbox_command(bwrap: str, claude_real: str, home: str, workdir: str, args: list[str]) -> list[str]:
+    """시스템 디렉터리만 읽기 전용으로 보이고 홈은 비어 있는 상자. 견적 사본 폴더 하나만 붙인다.
+
+    차단 목록(DENIED_TOOLS)은 두 번째 울타리이고, 홈의 토큰·.env·다른 견적은 이 상자 안에 아예 없다.
+    """
+    inner = f"{home}/.local/bin/claude"
+    return [bwrap, "--ro-bind", "/usr", "/usr", "--ro-bind-try", "/bin", "/bin", "--ro-bind-try", "/lib", "/lib",
+            "--ro-bind-try", "/lib64", "/lib64", "--ro-bind-try", "/sbin", "/sbin", "--ro-bind", "/etc", "/etc",
+            "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc", "--dir", home,
+            "--ro-bind", claude_real, inner, "--bind", workdir, _SANDBOX_WORK, "--chdir", _SANDBOX_WORK,
+            "--unshare-all", "--share-net", "--die-with-parent", "--new-session", inner, *args]
+
+
+def _sandbox_env(token: str | None) -> dict[str, str]:
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "LANG": "C.UTF-8"}
+    return {**env, "CLAUDE_CODE_OAUTH_TOKEN": token} if token else env
+
+
 def claude_invoker(settings: Settings) -> Invoke:
     binary = claude_bin(settings, Path.home())
-    env = _environment(settings.operator_oauth_token)
+    env = _sandbox_env(settings.operator_oauth_token)
 
     def invoke(prompt: str, workdir: str) -> tuple[dict | None, str | None]:
+        bwrap = shutil.which("bwrap")
+        if bwrap is None:
+            return None, "bwrap(bubblewrap)이 없어 견적 추출을 샌드박스 없이 돌리지 않습니다"
+        command = sandbox_command(bwrap, os.path.realpath(binary), str(Path.home()), workdir,
+                                  extract_command(binary, settings.rnbd_extract_model)[1:])
         try:
-            proc = subprocess.run(extract_command(binary, settings.rnbd_extract_model), input=prompt, env=env,
-                                  cwd=workdir, capture_output=True, text=True,
+            proc = subprocess.run(command, input=prompt, env=env, capture_output=True, text=True,
                                   timeout=settings.rnbd_extract_timeout_minutes * 60)
         except subprocess.TimeoutExpired:
             return None, f"{settings.rnbd_extract_timeout_minutes}분 제한 초과"
