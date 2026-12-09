@@ -208,6 +208,7 @@ def test_sandbox_hides_home_and_exposes_only_the_work_folder():
     assert cmd[0] == "/usr/bin/bwrap" and "--unshare-all" in cmd and "--die-with-parent" in cmd
     assert "--ro-bind / /" not in joined and "/home/u/research-hub" not in joined
     assert "--bind /home/u/.local/state/quote-work/quote-1 /tmp/work" in joined
+    assert "--ro-bind-try /run/systemd/resolve /run/systemd/resolve" in joined
     assert cmd[-2:] == ["/home/u/.local/bin/claude", "-p"]
 
 

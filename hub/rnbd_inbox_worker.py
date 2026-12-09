@@ -61,6 +61,8 @@ def sandbox_command(bwrap: str, claude_real: str, home: str, workdir: str, args:
     inner = f"{home}/.local/bin/claude"
     return [bwrap, "--ro-bind", "/usr", "/usr", "--ro-bind-try", "/bin", "/bin", "--ro-bind-try", "/lib", "/lib",
             "--ro-bind-try", "/lib64", "/lib64", "--ro-bind-try", "/sbin", "/sbin", "--ro-bind", "/etc", "/etc",
+            # /etc/resolv.conf 가 systemd-resolved 의 stub 을 가리키므로 DNS 를 쓰려면 이 경로도 있어야 한다
+            "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve",
             "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc", "--dir", home,
             "--ro-bind", claude_real, inner, "--bind", workdir, _SANDBOX_WORK, "--chdir", _SANDBOX_WORK,
             "--unshare-all", "--share-net", "--die-with-parent", "--new-session", inner, *args]
