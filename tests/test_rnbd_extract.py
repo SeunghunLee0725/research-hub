@@ -104,7 +104,7 @@ def test_amount_that_does_not_match_qty_times_price_is_flagged_not_fixed(db, tmp
     {"lines": [{**GOOD["lines"][0], "unit_price": "12,000"}]},
     {"lines": []},
     {"lines": [{**GOOD["lines"][0], "source_ref": "/home/shlee/.env 1행"}]},
-    {"lines": [{**GOOD["lines"][0], "spec": "x" * 501}]},
+    {"lines": [{**GOOD["lines"][0], "spec": "x" * 2001}]},
 ])
 def test_answer_outside_the_schema_fails_the_quote_without_lines(db, tmp_path, broken):
     quote = _quote(db, tmp_path)

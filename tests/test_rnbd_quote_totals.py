@@ -107,3 +107,25 @@ def test_migration_0019_downgrades_and_upgrades(engine):
     finally:
         command.upgrade(cfg, "head")
     assert "kind" in {c["name"] for c in inspect(engine).get_columns("quote_lines")}
+
+
+def test_long_server_specs_fit(db, tmp_path):
+    quote = _run(db, tmp_path, {"has_quote": True, "lines": [_line(spec="x" * 1500)]})
+    assert quote.status == "extracted", quote.error
+
+
+def test_specs_are_still_capped(db, tmp_path):
+    assert _run(db, tmp_path, {"has_quote": True, "lines": [_line(spec="x" * 2001)]}).status == "failed"
+
+
+def test_a_source_given_by_the_work_folder_name_is_stored_under_the_original_name(db, tmp_path):
+    quote = _run(db, tmp_path, {"has_quote": True, "lines": [_line(source_ref="attachment-1.pdf p2 표1 3행")]})
+    assert quote.status == "extracted", quote.error
+    assert db.query(QuoteLine).one().source_ref == "quote.pdf p2 표1 3행"
+    assert quote.extraction["lines"][0]["source_ref"] == "quote.pdf p2 표1 3행"
+
+
+def test_prompt_counts_a_price_in_the_mail_body_as_a_quote(db, tmp_path):
+    from hub.services.rnbd_extract import build_prompt, prepare_workdir
+    _, files = prepare_workdir(_quote(db, tmp_path), tmp_path / "work")
+    assert "금액이 하나라도" in build_prompt(files)
