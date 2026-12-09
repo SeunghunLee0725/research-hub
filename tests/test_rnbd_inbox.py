@@ -180,3 +180,11 @@ def test_the_inbox_process_loads_every_table_its_rows_point_at():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr[-500:]
     assert "products" in out.stdout and "work_bom_lines" in out.stdout
+
+
+def test_attachment_names_are_stored_in_composed_form(db, tmp_path):
+    import unicodedata
+    nfd = unicodedata.normalize("NFD", "견적서.pdf")
+    fake = FakeGmail([_message("m11", attachments=((nfd, "application/pdf", PDF),))], {"att-m11-0": PDF})
+    ingest(db, _reader(fake), tmp_path, NOW)
+    assert db.query(QuoteAttachment).one().filename == "견적서.pdf"

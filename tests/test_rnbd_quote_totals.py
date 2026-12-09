@@ -129,3 +129,13 @@ def test_prompt_counts_a_price_in_the_mail_body_as_a_quote(db, tmp_path):
     from hub.services.rnbd_extract import build_prompt, prepare_workdir
     _, files = prepare_workdir(_quote(db, tmp_path), tmp_path / "work")
     assert "금액이 하나라도" in build_prompt(files)
+
+
+def test_a_decomposed_korean_file_name_matches_the_source_claude_writes(db, tmp_path):
+    import unicodedata
+    nfd = unicodedata.normalize("NFD", "외주용역계약서(포플스).pdf")
+    quote = _quote(db, tmp_path, files=((nfd, b"%PDF"),))
+    extract_pending(db, _invoker(answer={"has_quote": True, "lines": [_line(source_ref="외주용역계약서(포플스).pdf p1")]}),
+                    tmp_path / "work", "claude-x", NOW)
+    db.refresh(quote)
+    assert quote.status == "extracted", quote.error
