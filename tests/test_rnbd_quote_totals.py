@@ -40,7 +40,7 @@ def _run(db, tmp_path, answer):
 def test_discount_lines_may_be_negative_and_keep_their_kind(db, tmp_path):
     quote = _run(db, tmp_path, DISCOUNTED)
     assert quote.status == "extracted", quote.error
-    kinds = [(l.kind, l.amount) for l in db.query(QuoteLine).order_by(QuoteLine.line_no)]
+    kinds = [(line.kind, line.amount) for line in db.query(QuoteLine).order_by(QuoteLine.line_no)]
     assert kinds == [("item", Decimal("1200000")), ("discount", Decimal("-100000")), ("fee", Decimal("50000"))]
     assert quote.extraction["warnings"] == []
     assert quote.extraction["total_excl_vat"] == "1150000"
