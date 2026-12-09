@@ -11,6 +11,7 @@ from sqlalchemy import (BigInteger, Boolean, CheckConstraint, DateTime, ForeignK
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+import hub.db.rnbd  # noqa: F401  products·work_bom_lines 를 가리키는 외래 키가 있어 함께 불러온다
 from hub.db.models import Base, _in
 
 QUOTE_STATUSES = ("received", "extracted", "failed", "reviewed", "duplicate")
