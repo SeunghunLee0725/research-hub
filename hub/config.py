@@ -52,3 +52,5 @@ class Settings(BaseSettings):
     gmail_label: str = "견적"
     quote_store_dir: str = "~/.local/share/research-hub/quotes"
     inbox_every_seconds: int = 300
+    rnbd_extract_model: str = "claude-opus-5-5"
+    rnbd_extract_timeout_minutes: int = 10

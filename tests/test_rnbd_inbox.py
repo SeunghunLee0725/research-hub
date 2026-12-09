@@ -2,7 +2,6 @@
 import base64
 import hashlib
 
-import pytest
 
 from hub.db.rnbd_quotes import Quote, QuoteAttachment
 from hub.services.rnbd_inbox import GmailReader, ingest, refresh_access_token
