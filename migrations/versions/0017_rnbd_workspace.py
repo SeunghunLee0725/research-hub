@@ -66,6 +66,8 @@ def upgrade() -> None:
                            name='action_approval_status_valid'),
         sa.CheckConstraint("status <> 'executed' OR (decided_at IS NOT NULL AND executed_at IS NOT NULL)",
                            name='action_approval_executed_after_decision'),
+        sa.CheckConstraint("status NOT IN ('approved', 'rejected') OR (decided_at IS NOT NULL AND decided_by IS NOT NULL)",
+                           name='action_approval_decision_recorded'),
     )
     op.create_index('one_pending_action_approval', 'action_approvals', ['dedup_key'], unique=True,
                     postgresql_where=sa.text("status = 'pending'"))
@@ -78,7 +80,7 @@ def upgrade() -> None:
         sa.Column('criteria', sa.Text(), nullable=True),
         sa.Column('passed_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('approval_id', sa.Integer(), sa.ForeignKey('action_approvals.id', ondelete='RESTRICT'),
-                  nullable=True),
+                  nullable=True, unique=True),
         sa.CheckConstraint("code IN ('G1', 'G2', 'G3', 'G4', 'G5')", name='gate_code_valid'),
         sa.CheckConstraint("status IN ('open', 'passed')", name='gate_status_valid'),
         sa.CheckConstraint("status <> 'passed' OR passed_at IS NOT NULL", name='gate_passed_has_time'),

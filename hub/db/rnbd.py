@@ -66,7 +66,8 @@ class Gate(Base):
     status: Mapped[str] = mapped_column(String(8), default="open", server_default="open")
     criteria: Mapped[str | None] = mapped_column(Text)
     passed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    approval_id: Mapped[int | None] = mapped_column(ForeignKey("action_approvals.id", ondelete="RESTRICT"))
+    approval_id: Mapped[int | None] = mapped_column(ForeignKey("action_approvals.id", ondelete="RESTRICT"),
+                                                    unique=True)
 
 
 class Requirement(Base):
@@ -130,6 +131,8 @@ class ActionApproval(Base):
         CheckConstraint(_in("status", APPROVAL_STATUSES), name="action_approval_status_valid"),
         CheckConstraint("status <> 'executed' OR (decided_at IS NOT NULL AND executed_at IS NOT NULL)",
                         name="action_approval_executed_after_decision"),
+        CheckConstraint("status NOT IN ('approved', 'rejected') OR (decided_at IS NOT NULL AND decided_by IS NOT NULL)",
+                        name="action_approval_decision_recorded"),
         Index("one_pending_action_approval", "dedup_key", unique=True, postgresql_where=text("status = 'pending'")),
     )
     id: Mapped[int] = mapped_column(primary_key=True)

@@ -139,7 +139,7 @@ def test_only_one_pending_approval_per_dedup_key(db):
     db.rollback()
 
     first = db.query(ActionApproval).one()
-    first.status = "rejected"
+    first.status, first.decided_at, first.decided_by = "rejected", first.requested_at, "h"
     db.commit()
     db.add(ActionApproval(action="gate_pass", dedup_key="gate:1", payload={"gate_id": 1}))
     db.commit()

@@ -7,12 +7,16 @@
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 
+import logging
+
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from hub.db.rnbd import ActionApproval, Gate
 
 Executor = Callable[[Session, ActionApproval], None]
+log = logging.getLogger(__name__)
 
 
 class NotApproved(Exception):
@@ -35,7 +39,13 @@ def request(db: Session, action: str, dedup_key: str, payload: dict, summary: st
     approval = ActionApproval(action=action, dedup_key=dedup_key, payload=payload, summary=summary,
                               requested_at=now)
     db.add(approval)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # 같은 dedup_key 를 동시에 요청한 쪽이 먼저 넣었다. 그 행을 돌려준다.
+        db.rollback()
+        return db.scalar(select(ActionApproval).where(ActionApproval.dedup_key == dedup_key,
+                                                      ActionApproval.status == "pending"))
     return approval
 
 
@@ -63,6 +73,8 @@ def execute(db: Session, approval_id: int, executors: Mapping[str, Executor], no
     if executor is None:
         db.rollback()
         raise NoExecutor(f"{approval.action} 을(를) 실행할 수단이 없습니다")
+    # 지금 실행기는 DB 만 바꾸므로 표시와 실행이 한 트랜잭션에 묶인다. 메일처럼 되돌릴 수 없는 일은
+    # 단계 C 에서 outbox 에 쓰는 실행기로 붙여, 커밋 실패 뒤 재시도가 두 번 보내지 않게 한다.
     approval.status, approval.executed_at = "executed", now
     try:
         executor(db, approval)
@@ -71,6 +83,22 @@ def execute(db: Session, approval_id: int, executors: Mapping[str, Executor], no
         db.rollback()
         raise
     return approval
+
+
+def retry_approved(db: Session, executors: Mapping[str, Executor], now: datetime) -> list[int]:
+    """승인됐지만 실행되지 않은 요청을 다시 실행한다(실행 실패, 결정과 실행 사이의 중단)."""
+    ids = db.scalars(select(ActionApproval.id).where(ActionApproval.status == "approved")
+                     .order_by(ActionApproval.id)).all()
+    done = []
+    for approval_id in ids:
+        try:
+            execute(db, approval_id, executors, now)
+            done.append(approval_id)
+        except (NotApproved, NoExecutor):
+            continue
+        except Exception:
+            log.exception("승인 요청 %s 재실행 실패", approval_id)
+    return done
 
 
 def expire_stale(db: Session, now: datetime, max_age: timedelta) -> int:
