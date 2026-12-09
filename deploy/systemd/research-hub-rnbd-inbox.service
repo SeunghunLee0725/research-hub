@@ -1,0 +1,17 @@
+[Unit]
+Description=research-hub R&BD AI quote inbox (reads the 견적 label of cto@ Gmail, read-only)
+After=research-hub.service
+
+[Service]
+WorkingDirectory=%h/research-hub
+EnvironmentFile=%h/research-hub/.env
+ExecStart=%h/.local/bin/uv run --frozen python -m hub.rnbd_inbox_worker
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=yes
+PrivateTmp=yes
+MemoryMax=2G
+CPUQuota=200%
+
+[Install]
+WantedBy=default.target

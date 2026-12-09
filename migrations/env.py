@@ -3,6 +3,7 @@ from sqlalchemy import engine_from_config, pool
 
 from hub.db.models import Base
 import hub.db.rnbd  # noqa: F401  R&BD AI 테이블도 메타데이터에 올린다
+import hub.db.rnbd_quotes  # noqa: F401
 
 config = context.config
 if not config.get_main_option("sqlalchemy.url"):
