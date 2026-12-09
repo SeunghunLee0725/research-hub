@@ -7,7 +7,8 @@ from hub import operator_worker
 from hub.config import Settings
 
 SECRETS = {"HUB_DATABASE_URL": "postgresql://u:pw@h/db", "HUB_SESSION_SECRET": "s",
-           "HUB_TELEGRAM_BOT_TOKEN": "t", "HUB_OPERATOR_OAUTH_TOKEN": "o", "HUB_BOARD_TOKEN_HASH": "b"}
+           "HUB_TELEGRAM_BOT_TOKEN": "t", "HUB_OPERATOR_OAUTH_TOKEN": "o", "HUB_BOARD_TOKEN_HASH": "b",
+           "HUB_ERP_TOKEN": "erpk_secret"}
 
 
 def _with_secrets(monkeypatch):

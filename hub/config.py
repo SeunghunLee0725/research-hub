@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,3 +33,8 @@ class Settings(BaseSettings):
     operator_limit: int = 3  # interventions per task before the researcher is asked
     operator_timeout_minutes: int = 30
     operator_state_dir: str = "~/.local/state/research-hub/operator"
+
+    # R&BD AI 가 읽는 ERP. 토큰은 ERP 「API 토큰」 화면에서 발급한 erpk_ 읽기 전용 토큰이다.
+    # HUB_ 접두사라 operator 가 부르는 모델 프로세스에는 넘어가지 않는다.
+    erp_base_url: str | None = None
+    erp_token: str | None = Field(default=None, repr=False)
