@@ -262,6 +262,14 @@ def _extract_one(db: Session, quote: Quote, invoke: Invoke, base: Path, model: s
         answer, error = invoke(build_prompt(files), str(work))
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    # 추출하는 동안 사람이 이 견적을 대기열에서 뺐을 수 있다(예: 직접 처리함). 그러면 손대지 않는다
+    db.rollback()
+    current = db.scalar(select(Quote.status).where(Quote.id == quote.id).with_for_update())
+    if current != "received":
+        db.rollback()
+        log.info("견적 %s 는 추출 중에 상태가 %s 로 바뀌어 결과를 버립니다", quote.id, current)
+        return
+    quote = db.get(Quote, quote.id, populate_existing=True)
     quote.extract_attempts += 1
     if error or answer is None:
         quote.error = (error or "답이 없습니다")[:2000]

@@ -15,6 +15,7 @@
       <a href="/" data-key="1" title="현황 (1)"{% if request.url.path == '/' %} class="on"{% endif %}>현황<span class="badge warn" data-badge="attention" hidden></span></a>
       <a href="/gantt" data-key="2" title="간트 차트 (2)"{% if request.url.path == '/gantt' %} class="on"{% endif %}>간트</a>
       <a href="/board" data-key="3" title="진행 보드 (3)"{% if request.url.path == '/board' %} class="on"{% endif %}>진행 보드<span class="badge run" data-badge="running" hidden></span></a>
+      <a href="/rnbd/quotes" title="R&amp;BD 견적 검토"{% if request.url.path.startswith('/rnbd/quotes') %} class="on"{% endif %}>견적</a>
     </nav>{% endif %}
     <span class="nav-end">{% block nav %}{% endblock %}</span>
   </header>

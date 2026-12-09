@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block nav %}<a class="link" href="/">← 현황</a>{% endblock %}
+{% block main %}
+<h1 class="title">견적 검토</h1>
+<section class="card">
+  <p>평가셋 <strong>{{ evaluation.quotes }} / {{ evaluation.target }}</strong>건 검토 완료
+    · 검토한 줄 {{ evaluation.lines }}개 중 틀림 <strong>{{ evaluation.wrong_lines }}</strong>개
+    ({{ evaluation.quotes_with_errors }}건)
+    {% if evaluation.passed %}<span class="badge ok">C-2 기준 통과</span>{% endif %}</p>
+  <p class="muted small">견적을 열어 원본과 대조하고 줄마다 맞음·틀림을 남기세요. 모든 줄을 본 견적만 평가셋에 들어갑니다.</p>
+</section>
+<table class="table">
+  <thead><tr><th>받은 날</th><th>공급사</th><th>제목</th><th>줄</th><th>검토</th></tr></thead>
+  <tbody>
+  {% for quote, lines, checked, wrong in rows %}
+    <tr>
+      <td>{{ local_date(quote.received_at, tz) }}</td>
+      <td>{{ quote.supplier_name or quote.from_addr }}</td>
+      <td><a href="/rnbd/quotes/{{ quote.id }}">{{ quote.subject }}</a></td>
+      <td>{{ lines }}</td>
+      <td>{% if checked == lines %}{% if wrong %}<span class="badge warn">틀림 {{ wrong }}</span>{% else %}<span class="badge ok">완료</span>{% endif %}{% else %}{{ checked }} / {{ lines }}{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">추출된 견적이 없습니다.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block nav %}<a class="link" href="/rnbd/quotes">← 견적 목록</a>{% endblock %}
+{% block main %}
+{% macro money(v) %}{% if v is not none %}{{ "{:,.2f}".format(v | float).rstrip("0").rstrip(".") }}{% endif %}{% endmacro %}
+<h1 class="title">{{ quote.subject }}</h1>
+<section class="card stack">
+  <p>{{ quote.supplier_name or "공급사 미상" }} · {{ quote.from_addr }} · {{ local_date(quote.received_at, tz) }} {{ local_time(quote.received_at, tz)[6:] }}
+    · 상태 {{ quote.status }}{% if quote.extracted_by %} · 추출 {{ quote.extracted_by }}{% endif %}</p>
+  <p>원본:
+    {% for att in attachments %}<a href="/rnbd/quotes/{{ quote.id }}/files/{{ att.id }}" target="_blank" rel="noopener">{{ att.filename }}</a>{% if not loop.last %} · {% endif %}{% else %}<span class="muted">첨부 없음(메일 본문에서 추출)</span>{% endfor %}</p>
+  {% if extraction.total_excl_vat or extraction.total_incl_vat %}
+  <p>문서 합계: {% if extraction.total_excl_vat %}VAT 별도 {{ money(extraction.total_excl_vat) }}{% endif %}
+    {% if extraction.total_incl_vat %} · VAT 포함 {{ money(extraction.total_incl_vat) }}{% endif %}</p>{% endif %}
+  {% for w in extraction.warnings or [] %}<p class="warn">⚠ {{ w }}</p>{% endfor %}
+</section>
+<form method="post" action="/rnbd/quotes/{{ quote.id }}/review">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <table class="table">
+    <thead><tr><th>#</th><th>구분</th><th>품목</th><th>수량</th><th>단가</th><th>금액</th><th>통화</th><th>VAT</th><th>납기</th><th>원문 위치</th><th>검토</th></tr></thead>
+    <tbody>
+    {% for line in lines %}
+      <tr>
+        <td>{{ line.line_no }}</td>
+        <td>{{ {"item": "품목", "discount": "할인", "fee": "부대비용"}[line.kind] }}</td>
+        <td>{{ line.item_name }}{% if line.spec %}<details class="small"><summary class="muted">규격</summary>{{ line.spec }}</details>{% endif %}</td>
+        <td>{{ money(line.qty) }}{% if line.unit %} {{ line.unit }}{% endif %}</td>
+        <td>{{ money(line.unit_price) }}</td>
+        <td>{{ money(line.amount) }}</td>
+        <td>{{ line.currency }}</td>
+        <td>{% if line.vat_included is true %}포함{% elif line.vat_included is false %}별도{% endif %}</td>
+        <td>{% if line.lead_time_days is not none %}{{ line.lead_time_days }}일{% endif %}</td>
+        <td class="small">{{ line.source_ref }}</td>
+        <td>
+          <label><input type="radio" name="review_{{ line.id }}" value="ok"{% if line.review == "ok" %} checked{% endif %}> 맞음</label>
+          <label><input type="radio" name="review_{{ line.id }}" value="wrong"{% if line.review == "wrong" %} checked{% endif %}> 틀림</label>
+          <input name="note_{{ line.id }}" maxlength="1000" placeholder="틀린 칸과 올바른 값" value="{{ line.review_note or '' }}">
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <button>검토 저장</button>
+</form>
+{% endblock %}
