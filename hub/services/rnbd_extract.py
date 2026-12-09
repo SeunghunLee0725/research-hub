@@ -37,7 +37,7 @@ _UNSAFE_NAME = re.compile(r"[^\w .()\-]+")
 class ExtractedLine(BaseModel):
     kind: Literal["item", "discount", "fee"] = "item"
     item_name: str = Field(min_length=1, max_length=300)
-    spec: str | None = Field(default=None, max_length=500)
+    spec: str | None = Field(default=None, max_length=2000)  # 서버·장비 사양은 길다
     qty: Decimal | None = Field(default=None, gt=0)
     unit: str | None = Field(default=None, max_length=16)
     unit_price: Decimal | None = None
@@ -177,7 +177,9 @@ def build_prompt(files: list[WorkFile]) -> str:
 - kind: 일반 품목은 "item", 할인(DC, Special DC, 네고)은 "discount", 물류비·통관비·수수료·설치비는 "fee".
   할인 줄은 문서대로 음수로 적는다. 음수는 할인 줄에만 쓴다.
 - 합계는 문서에 적힌 값을 그대로 옮기고, 직접 더해 만들지 않는다. 문서에 없으면 null.
-- 견적이 아닌 메일(단순 회신, 일정 문의, 견적 금액이 없는 안내)은 "has_quote": false, "lines": [] 로 답한다.
+- 본문이든 첨부든 품목의 금액이 하나라도 적혀 있으면 견적으로 보고 줄로 옮긴다(회신 본문에 적힌 가격 포함).
+- 금액이 하나도 없는 메일(단순 회신, 일정 문의, 안내)만 "has_quote": false, "lines": [] 로 답한다.
+- source_ref 에는 attachment-1.pdf 같은 폴더 안 이름 대신 「」 안의 원래 이름을 쓴다.
 """
 
 
@@ -209,16 +211,29 @@ def _warnings(extraction: Extraction) -> list[str]:
     return out + ([total] if total else [])
 
 
-def _check_sources(extraction: Extraction, files: list[WorkFile]) -> None:
-    names = tuple(f.original for f in files) + ("mail.txt",)
+def _source(ref: str, files: list[WorkFile]) -> str | None:
+    """원래 이름으로 시작하면 그대로, 폴더 안 이름(attachment-1.pdf)으로 시작하면 원래 이름으로 바꾼다."""
+    if ref.startswith(tuple(f.original for f in files) + ("mail.txt",)):
+        return ref
+    for f in files:
+        for readable in sorted(f.readable, key=len, reverse=True):
+            if ref.startswith(readable):
+                return f.original + ref[len(readable):]
+    return None
+
+
+def _with_original_sources(extraction: Extraction, files: list[WorkFile]) -> Extraction:
+    lines = []
     for no, line in enumerate(extraction.lines, start=1):
-        if not line.source_ref.startswith(names):
-            raise ValueError(f"{no}행 source_ref 가 첨부 이름으로 시작하지 않습니다")
+        ref = _source(line.source_ref, files)
+        if ref is None:
+            raise ValueError(f"{no}행 source_ref 가 첨부 이름으로 시작하지 않습니다: {line.source_ref[:80]}")
+        lines.append(line.model_copy(update={"source_ref": ref[:300]}))
+    return extraction.model_copy(update={"lines": lines})
 
 
 def _apply(db: Session, quote: Quote, answer: dict, files: list[WorkFile], model: str, now: datetime) -> None:
-    extraction = Extraction.model_validate(answer)
-    _check_sources(extraction, files)
+    extraction = _with_original_sources(Extraction.model_validate(answer), files)
     db.execute(delete(QuoteLine).where(QuoteLine.quote_id == quote.id))
     for no, line in enumerate(extraction.lines, start=1):
         db.add(QuoteLine(quote_id=quote.id, line_no=no, **line.model_dump()))
