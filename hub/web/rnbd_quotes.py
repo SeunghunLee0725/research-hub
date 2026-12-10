@@ -2,6 +2,7 @@
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from hub.db.rnbd_quotes import Quote, QuoteAttachment, QuoteLine
 from hub.db.session import get_db
-from hub.services import rnbd_compare, rnbd_review
+from hub.services import rnbd_compare, rnbd_purchase, rnbd_review
 from hub.web.actions import CSRF_KEY, csrf_token
 from hub.web.auth import is_admin
 from hub.web.routes import templates
@@ -66,6 +67,21 @@ def quote_detail(quote_id: int, request: Request, db: Db):
         "options": rnbd_compare.option_totals(lines), "money": rnbd_compare.money,
         "extraction": quote.extraction or {}, "csrf": csrf_token(request),
         "tz": request.app.state.settings.timezone})
+
+
+@router.get("/rnbd/quotes/{quote_id}/purchase-request", response_class=HTMLResponse)
+def quote_purchase_request(quote_id: int, request: Request, db: Db, option: str | None = None):
+    if not is_admin(request):
+        return _login(request)
+    quote = _quote(db, quote_id)
+    settings = request.app.state.settings
+    today = datetime.now(ZoneInfo(settings.timezone)).date()
+    attachments = list(db.scalars(select(QuoteAttachment).where(QuoteAttachment.quote_id == quote.id)
+                                  .order_by(QuoteAttachment.id)))
+    return templates.TemplateResponse(request, "rnbd_purchase.html", {
+        "quote": quote, "draft": rnbd_purchase.draft(quote, rnbd_review.quote_lines(db, quote.id), option=option,
+                                                     today=today),
+        "attachments": attachments, "money": rnbd_compare.money})
 
 
 @router.get("/rnbd/quotes/{quote_id}/files/{attachment_id}")
