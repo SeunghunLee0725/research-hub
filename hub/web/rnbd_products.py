@@ -12,7 +12,7 @@ from hub.db.models import Project
 from hub.db.rnbd import Product
 from hub.db.rnbd_quotes import QuoteLine
 from hub.db.session import get_db
-from hub.services import rnbd_products
+from hub.services import rnbd_bom, rnbd_products
 from hub.services.erp_client import ErpError, erp_client_from
 from hub.services.rnbd_compare import money
 from hub.web.actions import CSRF_KEY, csrf_token
@@ -121,3 +121,12 @@ def erp_refresh(slug: str, request: Request, db: Db, csrf: Text(128)):
         db.rollback()
         return _back(request, product, f"ERP 조회 실패: {exc}")
     return _back(request, product)
+
+
+@router.get("/rnbd/products/{slug}/erp-input", response_class=HTMLResponse)
+def erp_input(slug: str, request: Request, db: Db):
+    if not is_admin(request):
+        return RedirectResponse("/login", status_code=303)
+    product = _product(db, slug)
+    return templates.TemplateResponse(request, "rnbd_erp_input.html", {
+        "product": product, "sheet": rnbd_bom.erp_sheet(db, product), "money": money})

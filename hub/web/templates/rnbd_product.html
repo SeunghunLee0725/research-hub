@@ -61,10 +61,11 @@
   <h2>작업용 BOM</h2>
   {% if v.bom %}
   <table class="table">
-    <thead><tr><th>#</th><th>부품</th><th>규격</th><th>수량</th><th>ERP 품목</th><th>공급처</th></tr></thead>
+    <thead><tr><th>#</th><th>부품</th><th>규격</th><th>수량</th><th>ERP 품목</th><th>공급처</th><th>비고</th></tr></thead>
     <tbody>{% for b in v.bom %}<tr><td>{{ b.line_no }}</td><td>{{ b.part_name }}</td><td class="small">{{ b.spec or "" }}</td>
-      <td>{{ money(b.qty) }} {{ b.unit }}</td><td>{{ b.erp_item_code or "" }}</td><td>{{ b.supplier_hint or "" }}</td></tr>{% endfor %}</tbody>
+      <td>{{ money(b.qty) }} {{ b.unit }}</td><td>{{ b.erp_item_code or "" }}</td><td>{{ b.supplier_hint or "" }}</td><td class="small">{{ b.notes or "" }}</td></tr>{% endfor %}</tbody>
   </table>
+  <p><a class="link" href="/rnbd/products/{{ p.slug }}/erp-input">ERP 품목·BOM 입력표 →</a></p>
   {% else %}<p class="muted">아직 없습니다.</p>{% endif %}
 </section>
 
