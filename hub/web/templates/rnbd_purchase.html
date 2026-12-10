@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block nav %}<a class="link" href="/rnbd/quotes/{{ quote.id }}">← 견적으로</a>{% endblock %}
+{% block main %}
+{% macro m(v) %}{{ money(v) }}{% endmacro %}
+<h1 class="title">ERP 구매신청 작성 자료</h1>
+<section class="card stack">
+  <p class="muted">ERP 「구매신청」 화면의 입력 순서대로 옮겼습니다. 칸마다 그대로 옮겨 적고, 아래 원본 견적서를 첨부하세요.
+    R&amp;BD AI 는 ERP 에 직접 올리지 않습니다.</p>
+  <p>견적: {{ quote.supplier_name or "공급사 미상" }} · {{ quote.subject }}</p>
+  {% if draft.options %}
+  <form method="get" action="/rnbd/quotes/{{ quote.id }}/purchase-request">
+    선택안:
+    {% for name in draft.options %}<label><input type="radio" name="option" value="{{ name }}"{% if draft.option == name %} checked{% endif %}> {{ name }}</label> {% endfor %}
+    <button>이 안으로 작성</button>
+  </form>
+  {% endif %}
+  {% for w in draft.warnings %}<p class="warn">⚠ {{ w }}</p>{% endfor %}
+</section>
+{% if draft.rows %}
+<section class="card stack">
+  <p><strong>구매 건명</strong> <code>{{ draft.title }}</code></p>
+  <p><strong>신청 날짜</strong> <code>{{ draft.requested_at.isoformat() }}</code></p>
+  <p><strong>매입 세금계산서</strong> <span class="muted">견적 단계라 비워 둡니다</span></p>
+</section>
+<table class="table">
+  <thead><tr><th>#</th><th>품명</th><th>단위</th><th>수량</th><th>단가</th><th>금액</th><th>용도·비고</th></tr></thead>
+  <tbody>
+  {% for r in draft.rows %}
+    <tr><td>{{ loop.index }}</td><td><code>{{ r.item_name }}</code></td><td><code>{{ r.uom }}</code></td>
+      <td><code>{{ m(r.quantity) }}</code></td><td><code>{{ m(r.unit_price) }}</code></td><td>{{ m(r.amount) }}</td>
+      <td class="small"><code>{{ r.note }}</code></td></tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr><td colspan="5">합계{% if draft.warnings %} (할인 포함, 위 경고 확인){% endif %}</td><td>{{ m(draft.total) }}</td><td></td></tr></tfoot>
+</table>
+<section class="card stack">
+  <p><strong>첨부</strong>
+    {% for att in attachments %}<a href="/rnbd/quotes/{{ quote.id }}/files/{{ att.id }}" download>{{ att.filename }}</a>{% if not loop.last %} · {% endif %}{% else %}<span class="muted">첨부 없음(메일 본문 견적: 메일을 PDF로 저장해 붙이세요)</span>{% endfor %}</p>
+</section>
+{% endif %}
+{% endblock %}
