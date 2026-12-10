@@ -13,6 +13,12 @@
     {% if extraction.total_incl_vat %} · VAT 포함 {{ money(extraction.total_incl_vat) }}{% endif %}</p>{% endif %}
   {% for w in extraction.warnings or [] %}<p class="warn">⚠ {{ w }}</p>{% endfor %}
   <p><a class="link" href="/rnbd/quotes/{{ quote.id }}/purchase-request">ERP 구매신청 작성 자료 →</a></p>
+  <form method="post" action="/rnbd/quotes/{{ quote.id }}/product">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    제품: <select name="product"><option value="">지정 안 함</option>
+      {% for pr in products %}<option value="{{ pr.slug }}"{% if quote.product_id == pr.id %} selected{% endif %}>{{ pr.name }}</option>{% endfor %}
+    </select> <button>저장</button>
+  </form>
   {% if options %}<p>선택안별 합계(하나만 고름): {% for name, total in options.items() %}{{ name }} {{ money(total) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
 </section>
 <form method="post" action="/rnbd/quotes/{{ quote.id }}/review">

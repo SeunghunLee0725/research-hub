@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block main %}
+<h1 class="title">제품</h1>
+<table class="table">
+  <thead><tr><th>제품</th><th>ID</th><th>다음 게이트</th><th>상태</th></tr></thead>
+  <tbody>
+  {% for p, gate in rows %}
+    <tr><td><a class="link" href="/rnbd/products/{{ p.slug }}">{{ p.name }}</a></td><td>{{ p.slug }}</td>
+      <td>{% if gate %}{{ gate.code }}{% else %}모두 통과{% endif %}</td><td>{{ p.status }}</td></tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">등록된 제품이 없습니다.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<section class="card stack">
+  <h2>제품 등록</h2>
+  <form method="post" action="/rnbd/products" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>제품 ID(영문 소문자·숫자·하이픈) <input name="slug" required maxlength="63" pattern="[a-z0-9][a-z0-9-]*" placeholder="q-lab-pro"></label>
+    <label>이름 <input name="name" required maxlength="200" placeholder="Q-Lab Pro"></label>
+    <label>요약 <textarea name="summary" maxlength="2000" rows="2"></textarea></label>
+    <label>ERP 과제 번호(선택) <input name="erp_project_id" maxlength="18" inputmode="numeric" placeholder="1"></label>
+    <button>등록(게이트 G1~G5 생성)</button>
+  </form>
+</section>
+{% endblock %}
