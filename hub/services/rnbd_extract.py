@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from hub.services.rnbd_compare import option_totals
 from hub.db.rnbd_quotes import Quote, QuoteAttachment, QuoteLine
 
 log = logging.getLogger(__name__)
@@ -48,6 +49,8 @@ class ExtractedLine(BaseModel):
     moq: Decimal | None = Field(default=None, gt=0)
     lead_time_days: int | None = Field(default=None, ge=0)
     source_ref: str = Field(min_length=1, max_length=300)
+    # 같은 품목을 수량·사양이 다른 안으로 나란히 내고 그중 하나만 고르는 견적에서 안의 이름
+    option_label: str | None = Field(default=None, min_length=1, max_length=100)
 
     @model_validator(mode="after")
     def _only_discounts_are_negative(self) -> "ExtractedLine":
@@ -166,7 +169,7 @@ def build_prompt(files: list[WorkFile]) -> str:
   "lines": [{{"kind": "item", "item_name": "품목명", "spec": "규격 또는 null", "qty": "수량 또는 null", "unit": "단위 또는 null",
              "unit_price": "단가 또는 null", "amount": "금액 또는 null", "currency": "KRW",
              "vat_included": true/false/null, "moq": "최소주문수량 또는 null", "lead_time_days": 정수 또는 null,
-             "source_ref": "원래 파일 이름과 위치, 예: 견적서.pdf p1 표1 3행"}}]}}
+             "source_ref": "원래 파일 이름과 위치, 예: 견적서.pdf p1 표1 3행", "option_label": null}}]}}
 
 규칙:
 - 숫자는 쉼표 없이 문자열로("1200000"). 문서에 없는 값은 지어내지 말고 null.
@@ -181,6 +184,8 @@ def build_prompt(files: list[WorkFile]) -> str:
 - 본문이든 첨부든 품목의 금액이 하나라도 적혀 있으면 견적으로 보고 줄로 옮긴다(회신 본문에 적힌 가격 포함).
 - 금액이 하나도 없는 메일(단순 회신, 일정 문의, 안내)만 "has_quote": false, "lines": [] 로 답한다.
 - source_ref 에는 attachment-1.pdf 같은 폴더 안 이름 대신 「」 안의 원래 이름을 쓴다.
+- option_label: 같은 품목을 수량이나 사양이 다른 안(예: 2대 구성, 3대 구성)으로 나란히 제시해 그중 하나만 고르는 견적이면,
+  각 안의 줄에 안 이름을 적는다. 모든 안에 공통으로 붙는 줄(물류비 등)과 함께 사는 품목은 null.
 """
 
 
@@ -192,13 +197,15 @@ def _total_warning(extraction: Extraction) -> str | None:
     amounts = [line.amount for line in extraction.lines if line.amount is not None]
     if not amounts:
         return None
-    total = sum(amounts, Decimal(0))
+    options = option_totals(extraction.lines)
+    candidates = list(options.values()) or [sum(amounts, Decimal(0))]
     vat_inclusive = all(line.vat_included is True for line in extraction.lines if line.amount is not None)
     target, label = ((extraction.total_incl_vat, "VAT 포함") if vat_inclusive and extraction.total_incl_vat is not None
                      else (extraction.total_excl_vat, "VAT 별도"))
-    if target is None or total == target:
+    if target is None or target in candidates:
         return None
-    return f"줄 합계 {_plain(total)} ≠ 문서 합계({label}) {_plain(target)}"
+    shown = " / ".join(_plain(c) for c in candidates)
+    return f"줄 합계 {shown} ≠ 문서 합계({label}) {_plain(target)}"
 
 
 def _warnings(extraction: Extraction) -> list[str]:

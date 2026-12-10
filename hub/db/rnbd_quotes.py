@@ -82,6 +82,7 @@ class QuoteLine(Base):
     vat_included: Mapped[bool | None] = mapped_column(Boolean)
     moq: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
     lead_time_days: Mapped[int | None] = mapped_column(Integer)
+    option_label: Mapped[str | None] = mapped_column(String(100))
     # 원문 위치: "견적서.pdf p1 표1 3행" 처럼 사람이 원본에서 찾을 수 있게
     source_ref: Mapped[str] = mapped_column(Text)
     bom_line_id: Mapped[int | None] = mapped_column(ForeignKey("work_bom_lines.id", ondelete="SET NULL"))

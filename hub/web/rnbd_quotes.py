@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from hub.db.rnbd_quotes import Quote, QuoteAttachment, QuoteLine
 from hub.db.session import get_db
-from hub.services import rnbd_review
+from hub.services import rnbd_compare, rnbd_review
 from hub.web.actions import CSRF_KEY, csrf_token
 from hub.web.auth import is_admin
 from hub.web.routes import templates
@@ -57,8 +57,13 @@ def quote_detail(quote_id: int, request: Request, db: Db):
     quote = _quote(db, quote_id)
     attachments = list(db.scalars(select(QuoteAttachment).where(QuoteAttachment.quote_id == quote.id)
                                   .order_by(QuoteAttachment.id)))
+    settings = request.app.state.settings
+    lines = rnbd_review.quote_lines(db, quote.id)
+    comparison = rnbd_compare.compare_quote(db, quote, price_tolerance=settings.rnbd_price_tolerance,
+                                            lead_time_warn_days=settings.rnbd_lead_time_warn_days)
     return templates.TemplateResponse(request, "rnbd_quote.html", {
-        "quote": quote, "lines": rnbd_review.quote_lines(db, quote.id), "attachments": attachments,
+        "quote": quote, "lines": lines, "attachments": attachments, "comparison": comparison,
+        "options": rnbd_compare.option_totals(lines), "money": rnbd_compare.money,
         "extraction": quote.extraction or {}, "csrf": csrf_token(request),
         "tz": request.app.state.settings.timezone})
 
