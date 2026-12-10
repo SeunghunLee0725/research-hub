@@ -52,9 +52,43 @@
 </section>
 
 <section class="card stack">
+  <h2>PRD</h2>
+  <p class="muted">상태: {% if p.prd_status == "requested" %}초안 작성 대기{% elif p.prd_status == "drafted" %}초안 작성됨{% elif p.prd_status == "failed" %}초안 실패 — {{ p.prd_error }}{% else %}없음{% endif %}</p>
+  {% if p.prd %}<details><summary>PRD 보기</summary><pre class="small">{{ p.prd }}</pre></details>{% endif %}
+  <p>자료: {% for name in (p.prd_sources or {}).keys() %}{{ name }}{% if not loop.last %} · {% endif %}{% else %}<span class="muted">없음</span>{% endfor %}</p>
+  <form method="post" action="/rnbd/products/{{ p.slug }}/sources" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="file" name="file" accept=".md,.txt" required> <button>자료 추가(.md/.txt)</button>
+  </form>
+  <form method="post" action="/rnbd/products/{{ p.slug }}/prd">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>PRD·요구사항 초안 만들기(Claude)</button>
+  </form>
+</section>
+
+<section class="card stack">
   <h2>요구사항</h2>
-  {% for r in v.requirements %}<p>{{ r.code }} [{{ r.priority }}] {{ r.title }}{% if r.acceptance %} — 합격 기준: {{ r.acceptance }}{% endif %} <span class="muted">{{ r.status }}</span></p>
-  {% else %}<p class="muted">아직 없습니다(G1 에서 정합니다).</p>{% endfor %}
+  <p class="muted">초안(draft)은 Claude 가 쓴 것이고, 합의(agreed)한 요구사항만 G1 근거가 됩니다. 필수(must) 요구사항에는 합격 기준이 있어야 합니다.</p>
+  <table class="table">
+    <thead><tr><th>코드</th><th>요구사항</th><th>합격 기준</th><th>우선</th><th>상태</th></tr></thead>
+    <tbody>
+    {% for r in v.requirements %}
+      <tr><td>{{ r.code }}</td><td>{{ r.title }}{% if r.detail %}<details class="small"><summary class="muted">설명</summary>{{ r.detail }}</details>{% endif %}</td>
+        <td class="small">{{ r.acceptance or "" }}</td><td>{{ r.priority }}</td><td>{{ r.status }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">아직 없습니다.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="/rnbd/products/{{ p.slug }}/requirements" class="stack">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="muted">같은 코드를 넣으면 그 요구사항을 고칩니다.</p>
+    <label>코드 <input name="code" required maxlength="16" placeholder="R1"></label>
+    <label>요구사항 <input name="title" required maxlength="200"></label>
+    <label>설명 <textarea name="detail" maxlength="4000" rows="2"></textarea></label>
+    <label>합격 기준 <textarea name="acceptance" maxlength="2000" rows="2" placeholder="측정 조건·기준값·허용 오차"></textarea></label>
+    <label>우선 <select name="priority"><option>must</option><option>should</option><option>could</option></select></label>
+    <label>상태 <select name="status"><option value="agreed">agreed(합의)</option><option value="draft">draft</option><option value="dropped">dropped</option></select></label>
+    <button>요구사항 저장</button>
+  </form>
 </section>
 
 <section class="card stack">

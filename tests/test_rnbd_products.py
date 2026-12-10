@@ -28,6 +28,8 @@ def test_create_product_makes_five_open_gates_with_criteria(db):
 
 def test_only_the_next_gate_can_be_requested_and_summary_names_product(db):
     p = rnbd_products.create_product(db, slug="qlab", name="Q-Lab Pro", summary=None, erp_project_id=None)
+    rnbd_products.save_requirement(db, p, code="R1", title="벤젠", detail=None, acceptance="±20%", priority="must",
+                                   status="agreed")
     first = rnbd_products.request_next_gate(db, p, NOW)
     assert first.summary.startswith("Q-Lab Pro G1")
     assert rnbd_products.request_next_gate(db, p, NOW).id == first.id  # 이미 요청 중이면 같은 요청
@@ -98,6 +100,8 @@ def test_create_from_form_and_overview(client, db):
 
 def test_request_gate_from_page_creates_pending_approval(client, db):
     p = rnbd_products.create_product(db, slug="qlab", name="Q-Lab Pro", summary=None, erp_project_id=None)
+    rnbd_products.save_requirement(db, p, code="R1", title="벤젠", detail=None, acceptance="±20%", priority="must",
+                                   status="agreed")
     csrf = _csrf(client.get("/rnbd/products/qlab").text)
     r = client.post("/rnbd/products/qlab/gates/request", data={"csrf": csrf}, follow_redirects=False)
     assert r.status_code == 303

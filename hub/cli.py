@@ -151,6 +151,9 @@ def _add_task(db, args) -> int:
         return 1
     try:
         task = tasks.create_task(db, project, args.title, args.objective, args.criteria)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except IntegrityError:
         db.rollback()
         print("이 프로젝트에는 이미 진행 중인 작업이 있습니다(프로젝트당 1개).", file=sys.stderr)

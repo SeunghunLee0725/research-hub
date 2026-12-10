@@ -13,7 +13,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from hub.db.rnbd import ActionApproval, Gate
+from hub.db.rnbd import ActionApproval, Gate, Product
 
 Executor = Callable[[Session, ActionApproval], None]
 log = logging.getLogger(__name__)
@@ -121,6 +121,10 @@ def _pass_gate(db: Session, approval: ActionApproval) -> None:
     if gate is None or gate.status != "open":
         raise NotPending("게이트가 열려 있지 않습니다")
     gate.status, gate.passed_at, gate.approval_id = "passed", approval.executed_at, approval.id
+    db.flush()
+    from hub.services import rnbd_products  # 제품 서비스가 이 모듈을 쓰므로 여기서 불러온다
+    product = db.get(Product, gate.product_id)
+    rnbd_products.propose_unlocked(db, product, gate.code)
 
 
 def default_executors() -> dict[str, Executor]:

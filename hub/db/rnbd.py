@@ -15,6 +15,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from hub.db.models import Base, _in
 
 PRODUCT_STATUSES = ("active", "paused", "closed")
+PRD_STATUSES = ("requested", "drafted", "failed")
 TRACKS = ("design", "fw", "sw", "test")
 GATE_CODES = ("G1", "G2", "G3", "G4", "G5")
 GATE_STATUSES = ("open", "passed")
@@ -26,7 +27,9 @@ APPROVAL_STATUSES = ("pending", "approved", "rejected", "expired", "executed")
 
 class Product(Base):
     __tablename__ = "products"
-    __table_args__ = (CheckConstraint(_in("status", PRODUCT_STATUSES), name="product_status_valid"),)
+    __table_args__ = (CheckConstraint(_in("status", PRODUCT_STATUSES), name="product_status_valid"),
+                      CheckConstraint(f"prd_status IS NULL OR {_in('prd_status', PRD_STATUSES)}",
+                                      name="product_prd_status_valid"))
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -34,6 +37,11 @@ class Product(Base):
     status: Mapped[str] = mapped_column(String(8), default="active", server_default="active")
     # ERP research.project 의 id. 예산 대조의 기준이 된다.
     erp_project_id: Mapped[int | None] = mapped_column(BigInteger)
+    # 제품 요구사항 문서. director 제품 모드가 자료(prd_sources: 파일 이름 → 본문)로 초안을 쓰고 사람이 고친다
+    prd: Mapped[str | None] = mapped_column(Text)
+    prd_status: Mapped[str | None] = mapped_column(String(10))
+    prd_error: Mapped[str | None] = mapped_column(Text)
+    prd_sources: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
