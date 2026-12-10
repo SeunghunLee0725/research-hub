@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from hub.db.rnbd import Product
 from hub.db.rnbd_quotes import Quote, QuoteAttachment, QuoteLine
 from hub.db.session import get_db
 from hub.services import rnbd_compare, rnbd_purchase, rnbd_review
@@ -65,6 +66,7 @@ def quote_detail(quote_id: int, request: Request, db: Db):
     return templates.TemplateResponse(request, "rnbd_quote.html", {
         "quote": quote, "lines": lines, "attachments": attachments, "comparison": comparison,
         "options": rnbd_compare.option_totals(lines), "money": rnbd_compare.money,
+        "products": list(db.scalars(select(Product).order_by(Product.name))),
         "extraction": quote.extraction or {}, "csrf": csrf_token(request),
         "tz": request.app.state.settings.timezone})
 
@@ -120,4 +122,23 @@ async def quote_review(quote_id: int, request: Request, db: Db, csrf: Annotated[
             note = form.get(f"note_{line.id}")
             decisions[line.id] = (verdict, note if isinstance(note, str) else "")
     rnbd_review.record_review(db, quote, decisions, datetime.now(timezone.utc))
+    return RedirectResponse(f"/rnbd/quotes/{quote.id}", status_code=303)
+
+
+@router.post("/rnbd/quotes/{quote_id}/product")
+def quote_product(quote_id: int, request: Request, db: Db, csrf: Annotated[str, Form(max_length=128)],
+                  product: Annotated[str, Form(max_length=63)] = ""):
+    if not is_admin(request):
+        raise HTTPException(401, "login required")
+    expected = request.session.get(CSRF_KEY)
+    if not expected or not secrets.compare_digest(expected, csrf or ""):
+        raise HTTPException(403, "invalid form token")
+    quote = _quote(db, quote_id)
+    target = None
+    if product:
+        target = db.scalar(select(Product).where(Product.slug == product))
+        if target is None:
+            raise HTTPException(422, "그런 제품이 없습니다")
+    quote.product_id = target.id if target else None
+    db.commit()
     return RedirectResponse(f"/rnbd/quotes/{quote.id}", status_code=303)
