@@ -34,7 +34,7 @@
     <thead><tr><th>트랙</th><th>Hub 프로젝트</th><th>최근 작업</th><th>상태</th></tr></thead>
     <tbody>
     {% for t in v.tracks %}
-      <tr><td>{{ track_labels[t.track] }}</td><td><a class="link" href="/projects/{{ t.project.slug }}">{{ t.project.name }}</a></td>
+      <tr><td>{{ track_labels[t.track] }}</td><td><a class="link" href="/projects/{{ t.project.slug }}">{{ t.project.name }}</a>{% if t.project.output_mode == "pr" %} <span class="muted">(PR 출력)</span>{% endif %}</td>
         <td>{{ t.task.title if t.task else "" }}</td><td>{{ t.task.status if t.task else "작업 없음" }}</td></tr>
     {% else %}
       <tr><td colspan="4" class="muted">연결된 트랙이 없습니다.</td></tr>
