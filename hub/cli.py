@@ -50,6 +50,10 @@ def _parser() -> argparse.ArgumentParser:
     disable.add_argument("name")
     enable = sub.add_parser("enable-node", help="꺼 둔 노드를 다시 쓴다")
     enable.add_argument("name")
+    bom = sub.add_parser("rnbd-bom-import", help="BOM 분석 문서(마크다운)의 제품 표를 작업용 BOM 으로 옮긴다(기존 줄은 바뀜)")
+    bom.add_argument("product")
+    bom.add_argument("path")
+    bom.add_argument("--section", required=True, help="표가 있는 제목에 들어 있는 글자, 예: Q-Lab Pro")
     pin = sub.add_parser("pin-project", help="프로젝트를 한 노드에 고정한다")
     pin.add_argument("slug")
     pin.add_argument("node")
@@ -102,6 +106,8 @@ def _run(db, args) -> int:
         return _set_context(db, args.slug, args.path)
     if args.command in ("disable-node", "enable-node"):
         return _set_node_disabled(db, args.name, args.command == "disable-node")
+    if args.command == "rnbd-bom-import":
+        return _rnbd_bom_import(db, args)
     if args.command == "pin-project":
         return _pin_project(db, args.slug, args.node)
     projects.create_project(db, args.slug, args.name, args.workdir, _labels(args.node_labels), args.kind)
@@ -181,6 +187,27 @@ def _set_context(db, slug: str, path: str) -> int:
     project.context = text[:20000]
     db.commit()
     print(f"배경 지시 설정: {slug} ({len(project.context)}자)")
+    return 0
+
+
+def _rnbd_bom_import(db, args) -> int:
+    from pathlib import Path
+
+    from hub.db.rnbd import Product
+    from hub.services import rnbd_bom
+    product = db.scalar(select(Product).where(Product.slug == args.product))
+    if product is None:
+        print(f"제품이 없습니다: {args.product}", file=sys.stderr)
+        return 1
+    try:
+        parsed = rnbd_bom.parse_markdown(Path(args.path).read_text(encoding="utf-8"), args.section)
+    except (OSError, rnbd_bom.BomError) as exc:
+        print(f"BOM 을 읽지 못했습니다: {exc}", file=sys.stderr)
+        return 1
+    count = rnbd_bom.import_rows(db, product, parsed.rows, source=Path(args.path).name)
+    print(f"작업용 BOM {count}줄을 넣었습니다: {product.slug}")
+    if parsed.skipped:
+        print(f"부품이 아니라 건너뜀: {', '.join(parsed.skipped)}")
     return 0
 
 if __name__ == "__main__":
