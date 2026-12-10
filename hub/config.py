@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -55,3 +57,6 @@ class Settings(BaseSettings):
     inbox_every_seconds: int = 300
     rnbd_extract_model: str = "claude-opus-5-5"
     rnbd_extract_timeout_minutes: int = 10
+    # C-3 비교: 과거 단가 중앙값에서 이만큼 벗어나면 표시, 납기가 이 일수를 넘으면 표시
+    rnbd_price_tolerance: Decimal = Decimal("0.2")
+    rnbd_lead_time_warn_days: int = 56

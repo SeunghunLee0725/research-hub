@@ -12,17 +12,18 @@
   <p>문서 합계: {% if extraction.total_excl_vat %}VAT 별도 {{ money(extraction.total_excl_vat) }}{% endif %}
     {% if extraction.total_incl_vat %} · VAT 포함 {{ money(extraction.total_incl_vat) }}{% endif %}</p>{% endif %}
   {% for w in extraction.warnings or [] %}<p class="warn">⚠ {{ w }}</p>{% endfor %}
+  {% if options %}<p>선택안별 합계(하나만 고름): {% for name, total in options.items() %}{{ name }} {{ money(total) }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
 </section>
 <form method="post" action="/rnbd/quotes/{{ quote.id }}/review">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <table class="table">
-    <thead><tr><th>#</th><th>구분</th><th>품목</th><th>수량</th><th>단가</th><th>금액</th><th>통화</th><th>VAT</th><th>납기</th><th>원문 위치</th><th>검토</th></tr></thead>
+    <thead><tr><th>#</th><th>구분</th><th>품목</th><th>수량</th><th>단가</th><th>금액</th><th>통화</th><th>VAT</th><th>납기</th><th>원문 위치</th><th>비교</th><th>검토</th></tr></thead>
     <tbody>
     {% for line in lines %}
       <tr>
         <td>{{ line.line_no }}</td>
         <td>{{ {"item": "품목", "discount": "할인", "fee": "부대비용"}[line.kind] }}</td>
-        <td>{{ line.item_name }}{% if line.spec %}<details class="small"><summary class="muted">규격</summary>{{ line.spec }}</details>{% endif %}</td>
+        <td>{% if line.option_label %}<span class="muted">[{{ line.option_label }}]</span> {% endif %}{{ line.item_name }}{% if line.spec %}<details class="small"><summary class="muted">규격</summary>{{ line.spec }}</details>{% endif %}</td>
         <td>{{ money(line.qty) }}{% if line.unit %} {{ line.unit }}{% endif %}</td>
         <td>{{ money(line.unit_price) }}</td>
         <td>{{ money(line.amount) }}</td>
@@ -30,6 +31,13 @@
         <td>{% if line.vat_included is true %}포함{% elif line.vat_included is false %}별도{% endif %}</td>
         <td>{% if line.lead_time_days is not none %}{{ line.lead_time_days }}일{% endif %}</td>
         <td class="small">{{ line.source_ref }}</td>
+        {% set c = comparison.get(line.id) %}
+        <td class="small">
+          {% if c %}{% for f in c.flags %}<p class="warn">⚠ {{ f }}</p>{% endfor %}{% for n in c.notes %}<p>{{ n }}</p>{% endfor %}
+          {% if c.history %}<details><summary class="muted">과거 견적 {{ c.history | length }}건</summary>
+            {% for h in c.history %}<div><a class="link" href="/rnbd/quotes/{{ h.quote_id }}">{{ h.supplier or "공급사 미상" }}</a> {{ local_date(h.received_at, tz) }} {{ money(h.unit_price) }}</div>{% endfor %}
+          </details>{% endif %}{% endif %}
+        </td>
         <td>
           <label><input type="radio" name="review_{{ line.id }}" value="ok"{% if line.review == "ok" %} checked{% endif %}> 맞음</label>
           <label><input type="radio" name="review_{{ line.id }}" value="wrong"{% if line.review == "wrong" %} checked{% endif %}> 틀림</label>
