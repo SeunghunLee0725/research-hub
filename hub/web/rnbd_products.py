@@ -3,7 +3,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -130,3 +130,44 @@ def erp_input(slug: str, request: Request, db: Db):
     product = _product(db, slug)
     return templates.TemplateResponse(request, "rnbd_erp_input.html", {
         "product": product, "sheet": rnbd_bom.erp_sheet(db, product), "money": money})
+
+
+@router.post("/rnbd/products/{slug}/requirements")
+def requirement_save(slug: str, request: Request, db: Db, csrf: Text(128), code: Text(16), title: Text(200),
+                     priority: Text(8), status: Text(8), detail: Text(4000) = "", acceptance: Text(2000) = ""):
+    _admin(request, csrf)
+    product = _product(db, slug)
+    try:
+        rnbd_products.save_requirement(db, product, code=code, title=title, detail=detail, acceptance=acceptance,
+                                       priority=priority, status=status)
+    except rnbd_products.ProductError as exc:
+        return _back(request, product, str(exc))
+    return _back(request, product)
+
+
+@router.post("/rnbd/products/{slug}/sources")
+async def source_upload(slug: str, request: Request, db: Db, csrf: Annotated[str, Form(max_length=128)],
+                        file: UploadFile):
+    _admin(request, csrf)
+    product = _product(db, slug)
+    raw = await file.read(rnbd_products.MAX_SOURCE_CHARS * 4 + 1)
+    try:
+        body = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(422, "UTF-8 텍스트(.md, .txt) 자료만 넣을 수 있습니다") from exc
+    if "\x00" in body:
+        raise HTTPException(422, "UTF-8 텍스트(.md, .txt) 자료만 넣을 수 있습니다")
+    name = (file.filename or "source.md").rsplit("/", 1)[-1][:120]
+    try:
+        rnbd_products.add_source(db, product, name, body)
+    except rnbd_products.ProductError as exc:
+        return _back(request, product, str(exc))
+    return _back(request, product)
+
+
+@router.post("/rnbd/products/{slug}/prd")
+def prd_request(slug: str, request: Request, db: Db, csrf: Text(128)):
+    _admin(request, csrf)
+    product = _product(db, slug)
+    rnbd_products.request_prd(db, product)
+    return _back(request, product, "PRD 초안을 요청했습니다. 5분 안에 Claude 가 자료를 읽고 씁니다")

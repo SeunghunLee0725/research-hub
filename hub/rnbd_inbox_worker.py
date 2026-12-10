@@ -12,6 +12,7 @@ from pathlib import Path
 from hub.config import Settings
 from hub.db.session import make_sessionmaker
 from hub.operator_worker import DENIED_TOOLS, _cli_error, _final_message, claude_bin
+from hub.services import rnbd_prd
 from hub.services.rnbd_extract import Invoke, extract_pending
 from hub.services.rnbd_inbox import FormPost, GmailReader, gmail_call, ingest, refresh_access_token
 
@@ -36,7 +37,7 @@ def extract_command(binary: str, model: str) -> list[str]:
             "--disallowedTools", DENIED_TOOLS + ",Glob,Grep"]
 
 
-def parse_answer(stdout: str) -> dict | None:
+def parse_answer(stdout: str, key: str = "lines") -> dict | None:
     text, decoder, found = _final_message(stdout), json.JSONDecoder(), None
     pos = text.find("{")
     while pos >= 0:
@@ -45,7 +46,7 @@ def parse_answer(stdout: str) -> dict | None:
         except ValueError:
             pos = text.find("{", pos + 1)
             continue
-        if isinstance(data, dict) and "lines" in data:
+        if isinstance(data, dict) and key in data:
             found = data
         pos = text.find("{", end)
     return found
@@ -74,14 +75,14 @@ def _sandbox_env(token: str | None) -> dict[str, str]:
     return {**env, "CLAUDE_CODE_OAUTH_TOKEN": token} if token else env
 
 
-def claude_invoker(settings: Settings) -> Invoke:
+def claude_invoker(settings: Settings, key: str = "lines") -> Invoke:
     binary = claude_bin(settings, Path.home())
     env = _sandbox_env(settings.operator_oauth_token)
 
     def invoke(prompt: str, workdir: str) -> tuple[dict | None, str | None]:
         bwrap = shutil.which("bwrap")
         if bwrap is None:
-            return None, "bwrap(bubblewrap)이 없어 견적 추출을 샌드박스 없이 돌리지 않습니다"
+            return None, "bwrap(bubblewrap)이 없어 Claude 를 샌드박스 없이 돌리지 않습니다"
         command = sandbox_command(bwrap, os.path.realpath(binary), str(Path.home()), workdir,
                                   extract_command(binary, settings.rnbd_extract_model)[1:])
         try:
@@ -94,8 +95,8 @@ def claude_invoker(settings: Settings) -> Invoke:
         error = _cli_error(proc.stdout, proc.stderr, proc.returncode)
         if error:
             return None, error
-        answer = parse_answer(proc.stdout)
-        return (answer, None) if answer is not None else (None, "답에서 lines 가 있는 JSON 을 찾지 못했습니다")
+        answer = parse_answer(proc.stdout, key)
+        return (answer, None) if answer is not None else (None, f"답에서 {key} 가 있는 JSON 을 찾지 못했습니다")
     return invoke
 
 
@@ -106,6 +107,7 @@ def main() -> int:
     store = Path(settings.quote_store_dir).expanduser()
     work = Path(settings.operator_state_dir).expanduser().parent / "quote-work"
     invoke = claude_invoker(settings)
+    prd_invoke = claude_invoker(settings, key="requirements")
     sessions = make_sessionmaker(settings.database_url)
     if reader is None:
         log.warning("HUB_GMAIL_* 가 없어 견적 수신함을 끈 채로 대기합니다")
@@ -125,6 +127,13 @@ def main() -> int:
                 log.info("견적 %d 건에서 품목을 뽑았습니다", done)
         except Exception:
             log.exception("견적 추출 주기 실패")
+        try:
+            with sessions() as db:
+                drafted = rnbd_prd.draft_pending(db, prd_invoke, datetime.now(timezone.utc), base=work)
+            if drafted:
+                log.info("제품 %d 개의 PRD 초안을 썼습니다", drafted)
+        except Exception:
+            log.exception("PRD 초안 주기 실패")
         time.sleep(settings.inbox_every_seconds if reader is not None else _IDLE_SECONDS)
 
 

@@ -4,13 +4,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from hub.db.models import TASK_FINISHED, Approval, Event, Project, Step, Task
-from hub.services import human
+from hub.services import human, rnbd_gating
 from hub.services.projects import ensure_open
 
 
 def create_task(db: Session, project: Project, title: str, objective: str,
                 success_criteria: str | None, parent_task_id: int | None = None) -> Task:
     ensure_open(project)
+    rnbd_gating.ensure_unlocked(db, project.id)
     task = Task(project_id=project.id, title=title, objective=objective, success_criteria=success_criteria,
                 status="proposed", parent_task_id=parent_task_id)
     db.add(task)
@@ -36,6 +37,7 @@ def _decide(db: Session, task: Task, kind: str, status: str, now: datetime, choi
 
 def approve_start(db: Session, task: Task, now: datetime, review_by: str | None = None,
                   decided_by: str = "human") -> None:
+    rnbd_gating.ensure_unlocked(db, task.project_id)
     if task.status == "proposed" and pending_approval(db, task) is None:
         # The row is what a person clicks; without it a proposed task could never be started.
         db.add(Approval(task_id=task.id, kind="start", status="pending"))
@@ -59,6 +61,8 @@ def approve_result(db: Session, task: Task, option_index: int | None, now: datet
     options = (task.result_card or {}).get("next_options", [])
     if option_index is not None and not 0 <= option_index < len(options):
         raise ValueError("다음 작업 선택이 올바르지 않습니다")
+    if option_index is not None or follow_up is not None:
+        rnbd_gating.ensure_unlocked(db, task.project_id)  # 다음 작업이 열리기 전에 막아 결과 승인도 반쯤 남지 않게
     if follow_up is not None:
         choice = {"option": None, "title": follow_up["title"], "via": "director"}
     elif option_index is not None:
