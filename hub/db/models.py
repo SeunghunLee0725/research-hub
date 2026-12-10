@@ -7,6 +7,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 TASK_STATUSES = ("proposed", "approved", "running", "waiting_human", "review", "problem", "done", "cancelled")
 TASK_FINISHED = ("done", "cancelled")
+OUTPUT_MODES = ("workdir", "pr")
 STEP_KINDS = ("plan", "implement", "run", "review", "analyze", "verify", "report", "approve",
               "diagnose", "charter", "direct")
 GATE_KINDS = ("approve", "charter", "direct")  # steps that run while their task waits at the result gate
@@ -47,6 +48,7 @@ class Project(Base):
         CheckConstraint("max_parallel >= 1", name="max_parallel_positive"),
         CheckConstraint(_in("kind", PROJECT_KINDS), name="project_kind_valid"),
         CheckConstraint("starts_on IS NULL OR ends_on IS NULL OR starts_on <= ends_on", name="project_period_order"),
+        CheckConstraint(_in("output_mode", OUTPUT_MODES), name="project_output_mode_valid"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str] = mapped_column(String(64), unique=True)
@@ -70,6 +72,8 @@ class Project(Base):
     closed_note: Mapped[str | None] = mapped_column(Text)
     # The director decides the next direction at every result gate, within the charter the researcher confirmed.
     director_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # pr: 작업마다 rnbd/task-N 브랜치에서 하고 보고가 끝나면 초안 PR 을 연다(작업 폴더가 git 저장소여야 한다)
+    output_mode: Mapped[str] = mapped_column(String(8), default="workdir", server_default="workdir")
     charter: Mapped[dict | None] = mapped_column(JSONB)
     charter_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

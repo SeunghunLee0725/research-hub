@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import and_, cast, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from hub.db.models import GATE_KINDS, Event, Node, Project, Step, Task
 from hub.services.pipeline import validate_result
@@ -81,5 +81,9 @@ def complete_step(db: Session, step: Step, node: Node, status: str, result: dict
 
 
 def step_payload(step: Step, project: Project) -> dict:
-    return {"id": step.id, "task_id": step.task_id, "kind": step.kind, "model": step.model,
-            "attempt": step.attempt, "workdir": project.workdir, **step.input}
+    payload = {"id": step.id, "task_id": step.task_id, "kind": step.kind, "model": step.model,
+               "attempt": step.attempt, "workdir": project.workdir, **step.input}
+    if project.output_mode == "pr":
+        title = object_session(step).scalar(select(Task.title).where(Task.id == step.task_id))
+        payload["git"] = {"branch": f"rnbd/task-{step.task_id}", "title": f"작업 #{step.task_id} {title}"[:200]}
+    return payload

@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from datetime import datetime, timezone
 
 from hub.config import Settings
-from hub.db.models import PROJECT_KINDS, Node, Project, Step, Task
+from hub.db.models import OUTPUT_MODES, PROJECT_KINDS, Node, Project, Step, Task
 from hub.db.session import make_sessionmaker
 from hub.security import hash_password
 from hub.services import nodes, projects, tasks
@@ -54,6 +54,9 @@ def _parser() -> argparse.ArgumentParser:
     bom.add_argument("product")
     bom.add_argument("path")
     bom.add_argument("--section", required=True, help="표가 있는 제목에 들어 있는 글자, 예: Q-Lab Pro")
+    output = sub.add_parser("set-output", help="작업 결과를 작업 폴더에 바로 쓸지(workdir), 작업 브랜치와 초안 PR 로 낼지(pr)")
+    output.add_argument("slug")
+    output.add_argument("mode")
     pin = sub.add_parser("pin-project", help="프로젝트를 한 노드에 고정한다")
     pin.add_argument("slug")
     pin.add_argument("node")
@@ -69,7 +72,7 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             return 2
         print(hash_password(password))
         return 0
-    name = (args.slug if args.command in ("add-project", "add-task", "set-context", "pin-project")
+    name = (args.slug if args.command in ("add-project", "add-task", "set-context", "pin-project", "set-output")
             else getattr(args, "name", None))
     if name is not None and not NAME_RE.fullmatch(name):
         print(f"이름 형식이 잘못됐습니다(소문자·숫자·하이픈): {name}", file=sys.stderr)
@@ -106,6 +109,8 @@ def _run(db, args) -> int:
         return _set_context(db, args.slug, args.path)
     if args.command in ("disable-node", "enable-node"):
         return _set_node_disabled(db, args.name, args.command == "disable-node")
+    if args.command == "set-output":
+        return _set_output(db, args.slug, args.mode)
     if args.command == "rnbd-bom-import":
         return _rnbd_bom_import(db, args)
     if args.command == "pin-project":
@@ -190,6 +195,20 @@ def _set_context(db, slug: str, path: str) -> int:
     project.context = text[:20000]
     db.commit()
     print(f"배경 지시 설정: {slug} ({len(project.context)}자)")
+    return 0
+
+
+def _set_output(db, slug: str, mode: str) -> int:
+    if mode not in OUTPUT_MODES:
+        print(f"출력 방식은 {', '.join(OUTPUT_MODES)} 중 하나입니다", file=sys.stderr)
+        return 2
+    project = db.scalar(select(Project).where(Project.slug == slug))
+    if project is None:
+        print(f"프로젝트가 없습니다: {slug}", file=sys.stderr)
+        return 1
+    project.output_mode = mode
+    db.commit()
+    print(f"출력 방식: {slug} → {mode}")
     return 0
 
 

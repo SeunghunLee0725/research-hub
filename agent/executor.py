@@ -1,11 +1,12 @@
 """Leases steps from the hub and runs them: one model step at a time, plus any number of detached jobs."""
 import logging
+import subprocess
 import threading
 import time
 from pathlib import Path
 
 from agent.client import HubError
-from agent.steps import claude_runner, codex_runner, run_job
+from agent.steps import claude_runner, codex_runner, git_output, run_job
 from agent.steps.files import write_step_files
 from agent.steps.media import form_images
 
@@ -94,7 +95,23 @@ class Executor:
         if status == "succeeded":
             for upload in form_images(step["workdir"], result):
                 self._post(f"/agent/v1/steps/{step['id']}/media", upload)
+            if step["kind"] == "report" and step.get("git"):
+                self._publish(step, result)
         self._complete(step["id"], status, result, error)
+
+    def _publish(self, step: dict, result: dict | None) -> None:
+        """보고가 끝난 PR 모드 작업을 초안 PR 로 낸다. 실패해도 보고는 그대로 둔다(변경은 브랜치에 남아 있다)."""
+        git = step["git"]
+        card = (result or {}).get("result_card") or {}
+        body = "\n\n".join(x for x in (card.get("conclusion"), card.get("what_we_did"),
+                                        "\n".join(f"- 한계: {lim}" for lim in card.get("limits", []))) if x)[:4000]
+        try:
+            url = git_output.publish(step["workdir"], git["branch"], git["title"], body or git["title"])
+            message = f"초안 PR: {url}"
+        except (git_output.GitOutputError, OSError, subprocess.SubprocessError) as exc:
+            log.warning("PR 출력 실패 %s: %s", step["id"], exc)
+            message = f"PR 을 열지 못했습니다(변경은 {git['branch']} 브랜치에 있음): {exc}"
+        self._post(f"/agent/v1/steps/{step['id']}/progress", {"message": message[:500]})
 
     def model_busy(self) -> bool:
         return self._model_thread is not None and self._model_thread.is_alive()
@@ -112,6 +129,13 @@ class Executor:
         if not step:
             return
         step = {**step, "workdir": str(Path(step["workdir"]).expanduser())}
+        if step.get("git"):
+            try:
+                git_output.prepare(step["workdir"], step["git"]["branch"])
+            except (git_output.GitOutputError, OSError, subprocess.SubprocessError) as exc:
+                log.warning("작업 브랜치 준비 실패: %s", exc)
+                self._complete(step["id"], "failed", {"message": str(exc)[:500]}, "tool_error")
+                return
         try:
             write_step_files(step["workdir"], step.get("files") or {})
         except (OSError, ValueError) as exc:
