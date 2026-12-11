@@ -74,8 +74,20 @@ def codex_windows(data: dict) -> list[dict]:
     return rows
 
 
-def claude_usage(home: Path) -> dict:
-    creds = json.loads((home / ".claude/.credentials.json").read_text())
+def _claude_credentials(home: Path, environ) -> dict:
+    """The interactive session's credentials. A node logged in only with a `claude setup-token` token has none,
+    and that token cannot read usage, so say so instead of failing on the missing file."""
+    try:
+        creds = json.loads((home / ".claude/.credentials.json").read_text())
+    except FileNotFoundError:
+        creds = {}
+    if not (creds.get("claudeAiOauth") or {}).get("accessToken") and environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        raise TokenUnavailable("장기 토큰(setup-token) 로그인 — 사용량은 조회할 수 없다(모델 실행에는 영향 없음)")
+    return creds
+
+
+def claude_usage(home: Path, environ=None) -> dict:
+    creds = _claude_credentials(home, os.environ if environ is None else environ)
     token = claude_access_token(creds, int(time.time() * 1000))
     req = urllib.request.Request(USAGE_URL, headers={"Authorization": f"Bearer {token}",
                                                      "anthropic-beta": "oauth-2025-04-20"})
