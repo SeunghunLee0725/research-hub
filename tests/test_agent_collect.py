@@ -58,7 +58,7 @@ def test_codex_usage_over_fake_app_server(tmp_path):
 
 
 def test_safe_reports_errors_instead_of_raising(tmp_path):
-    assert quota.safe("claude", lambda: quota.claude_usage(tmp_path))["error"].startswith("FileNotFoundError")
+    assert quota.safe("claude", lambda: (tmp_path / "missing").read_text())["error"].startswith("FileNotFoundError")
 
     def expired():
         raise quota.TokenUnavailable("Claude 토큰 만료")
