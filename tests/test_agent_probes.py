@@ -5,7 +5,8 @@ import pytest
 
 from agent.probes.gpu import parse_gpu_csv, parse_gpu_procs
 from agent.probes.logins import codex_plan, parse_claude_status, parse_codex_status
-from agent.probes.quota import TokenUnavailable, claude_access_token, claude_windows, codex_windows
+from agent.probes.quota import (TokenUnavailable, claude_access_token, claude_usage, claude_windows, codex_windows,
+                                safe)
 from agent.probes.system import cpu_percent, parse_cpu_stat, parse_meminfo
 
 
@@ -103,3 +104,18 @@ def test_codex_windows():
     rows = codex_windows(data)
     assert [(r["id"], r["label"], r["used_percent"]) for r in rows] == [
         ("primary", "5시간", 20), ("secondary", "7일", 7)]
+
+
+def test_claude_usage_without_credentials_file_reports_a_plain_reason(tmp_path):
+    result = safe("claude", lambda: claude_usage(tmp_path, environ={}))
+    assert result == {"provider": "claude", "windows": [], "error": "Claude 로그인 토큰 없음"}
+
+
+def test_claude_usage_names_the_long_lived_token_when_that_is_the_login(tmp_path):
+    for creds in (None, {}):  # no file, or a file left without an interactive session
+        if creds is not None:
+            (tmp_path / ".claude").mkdir()
+            (tmp_path / ".claude/.credentials.json").write_text(json.dumps(creds))
+        result = safe("claude", lambda: claude_usage(tmp_path, environ={"CLAUDE_CODE_OAUTH_TOKEN": "t"}))
+        assert result["windows"] == [] and "setup-token" in result["error"]
+        assert "FileNotFoundError" not in result["error"]
