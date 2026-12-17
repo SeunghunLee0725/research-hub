@@ -111,7 +111,7 @@ def answer(decision_id: int, request: Request, db: Db, csrf: Text(128), choice: 
         extend = {"tasks": int(extend_tasks) if extend_tasks.strip() else 0,
                   "run_hours": float(extend_hours) if extend_hours.strip() else 0,
                   "deadline": deadline.strip() or None}
-        director.answer(db, row, choice.strip(), comment.strip(), _now(), extend)
+        follow = director.answer(db, row, choice.strip(), comment.strip(), _now(), extend)
     except (ValueError, ValidationError) as exc:
         raise HTTPException(409, str(exc)[:500]) from exc
-    return RedirectResponse(f"/tasks/{row.task_id}", status_code=303)
+    return RedirectResponse(f"/tasks/{follow.id if follow else row.task_id}", status_code=303)

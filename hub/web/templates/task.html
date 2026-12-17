@@ -101,7 +101,7 @@
 </section>
 {% endif %}
 
-{% if d.decision %}{% set row = d.decision %}{% set slug = d.project.slug %}{% include "_director_pending.html" %}{% endif %}
+{% if d.decision %}{% set row = d.decision %}{% set slug = d.project.slug %}{% set candidates = d.candidates %}{% include "_director_pending.html" %}{% endif %}
 
 {% if t.result_card %}{% set c = t.result_card %}
 <section class="card result">
@@ -116,7 +116,9 @@
       {% for n in c.trust.notes %}<div class="small">{{ n }}</div>{% endfor %}</dd>
     {% if c.limits %}<dt>한계</dt><dd>{% for l in c.limits %}<div>⚠ {{ l }}</div>{% endfor %}</dd>{% endif %}
   </dl>
-  {% if t.status == 'review' %}
+  {% if t.status == 'review' and not d.decision %}
+  {% if d.director_deciding %}<p class="muted">디렉터가 다음 방향을 정하는 중입니다. 물을 것이 있으면 여기에 질문이 뜹니다.</p>
+  <details><summary>기다리지 않고 직접 정하기</summary>{% endif %}
   <form method="post" action="/tasks/{{ t.id }}/approve-result" class="choose">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <p><strong>결과를 승인하고 다음을 고르세요</strong></p>
@@ -127,7 +129,8 @@
     <label class="option"><input type="radio" name="option" value="stop"><span>여기서 멈춤</span></label>
     <button>선택하고 진행</button>
   </form>
-  {% else %}
+  {% if d.director_deciding %}</details>{% endif %}
+  {% elif not d.decision %}
   <dl class="wide"><dt>다음 후보</dt><dd>{% for o in c.next_options %}<div><strong>{{ o.title }}</strong> <span class="muted small">~{{ o.est_hours }}시간</span><div class="small muted">{{ o.why }}</div></div>{% endfor %}</dd></dl>
   {% endif %}
 </section>

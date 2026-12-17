@@ -25,6 +25,7 @@ HISTORY = 40
 JOURNAL = 10
 PROGRESS_ACTIONS = ("continue", "new_task")
 CHECKIN_TASKS = int(os.environ.get("HUB_DIRECTOR_CHECKIN_TASKS", "20"))  # tasks run on their own between check-ins
+CANDIDATE = "candidate:"  # answer choice: a next option of the result card, or "candidate:none" to stop here
 KICKOFF_TITLE = "디렉터 착수: 프로젝트 현황 정리"
 KICKOFF_OBJECTIVE = (
     "디렉터가 프로젝트를 맡기 전에 지금까지의 상태를 정리한다. plan.md, materials/, 연구노트, 이전 작업의 결과 파일"
@@ -53,6 +54,16 @@ def pending_for_project(db: Session, project: Project) -> list[DirectorDecision]
     return list(db.scalars(select(DirectorDecision).join(Task, Task.id == DirectorDecision.task_id)
                            .where(DirectorDecision.project_id == project.id, DirectorDecision.status == "pending",
                                   Task.status == "review").order_by(DirectorDecision.id)))
+
+
+def candidates(db: Session, row: DirectorDecision) -> list[dict]:
+    """The result card's next options, offered inside the director's question so the researcher is asked once."""
+    if row.action == "charter":
+        return []
+    intended = (row.payload or {}).get("intended") or {}
+    planned = intended.get("next_option") if intended.get("action") == "continue" else None
+    options = (db.get(Task, row.task_id).result_card or {}).get("next_options", [])
+    return [{**o, "choice": f"{CANDIDATE}{i}"} for i, o in enumerate(options) if i != planned]
 
 
 def decisions(db: Session, project: Project, limit: int) -> list[DirectorDecision]:
@@ -111,6 +122,7 @@ def stall_count(db: Session, project: Project) -> int:
 
 def _journal(db: Session, project: Project, limit: int) -> list[str]:
     return [f"{r.at:%Y-%m-%d} #{r.task_id} {r.action}: {(r.payload or {}).get('journal') or r.reason or ''}"[:400]
+            + (f" → 연구자 답: {r.answer.get('text', '')}"[:300] if r.answer else "")
             for r in decisions(db, project, limit)]
 
 
@@ -338,18 +350,27 @@ def confirm_charter(db: Session, project: Project, charter: dict, now: datetime)
 
 
 def answer(db: Session, row: DirectorDecision, choice: str, comment: str, now: datetime,
-           extend: dict | None = None) -> None:
-    """The researcher's reply to a pending decision. Most replies go back to the director on the next tick."""
+           extend: dict | None = None) -> Task | None:
+    """The researcher's reply to a pending decision. Most replies go back to the director on the next tick;
+    a candidate from the result card starts right away and is returned."""
     from hub.services import projects
 
     task = db.get(Task, row.task_id)
     if row.status != "pending" or task.status != "review":
         raise ValueError("답을 기다리는 디렉터 질문이 없습니다")
-    text = choice + (f" — {comment}" if comment else "")
+    picked = choice.startswith(CANDIDATE) and row.action != "charter"
+    index = _candidate_index(task, choice) if picked else None
+    label = _candidate_label(task, index) if picked else choice
+    text = label + (f" — {comment}" if comment else "")
     row.status, row.answered_at, row.answer = "answered", now, {"choice": choice, "comment": comment, "text": text}
     project = db.get(Project, row.project_id)
-    if row.action in ("charter", "hold"):
-        raise ValueError("헌장 확인과 결과 보류는 각자의 화면에서 처리합니다")
+    if picked:
+        db.add(Event(task_id=task.id, message=f"연구자 답: {text[:300]}"))
+        return task_service.approve_result(db, task, index, now)
+    if row.action == "charter":
+        raise ValueError("헌장 확인은 프로젝트 화면에서 처리합니다")
+    if row.action == "hold":
+        raise ValueError("다음 후보나 멈춤 중에서 고르세요")
     if row.action == "ask" and choice not in (row.payload or {}).get("options", []):
         raise ValueError("제시된 선택지 중에서 고르세요")
     if row.action == "budget" and choice == "extend":
@@ -357,15 +378,31 @@ def answer(db: Session, row: DirectorDecision, choice: str, comment: str, now: d
         if not (row.payload or {}).get("checkin") or any(extend.get(k) for k in ("tasks", "run_hours", "deadline")):
             _extend_budget(project, extend)
         db.add(Event(task_id=task.id, message=f"연구자가 예산을 늘렸다 — 디렉터 계획대로 진행 ({comment or '메모 없음'})"))
-        _start_next(db, task, row.payload["intended"], now, "human")
-        return
+        return _start_next(db, task, row.payload["intended"], now, "human")
     if row.action == "wrap_up" and choice == "close":
         projects.ensure_open(project)  # check before the result is approved, so a failure leaves nothing half-done
         task_service.approve_result(db, task, None, now)
         projects.close_project(db, project, now, (comment or (row.payload or {}).get("summary") or "")[:4000] or None)
-        return
+        return None
     db.add(Event(task_id=task.id, message=f"연구자 답: {text[:300]} — 디렉터가 다시 판단한다"))
     db.commit()
+    return None
+
+
+def _candidate_index(task: Task, choice: str) -> int | None:
+    value = choice.removeprefix(CANDIDATE)
+    if value == "none":
+        return None
+    options = (task.result_card or {}).get("next_options", [])
+    if not (value.isascii() and value.isdigit() and int(value) < len(options)):
+        raise ValueError("다음 작업 선택이 올바르지 않습니다")
+    return int(value)
+
+
+def _candidate_label(task: Task, index: int | None) -> str:
+    if index is None:
+        return "결과만 승인하고 멈춤"
+    return f"다음 후보 '{task.result_card['next_options'][index]['title']}'(으)로 계속"
 
 
 def _extend_budget(project: Project, extend: dict) -> None:

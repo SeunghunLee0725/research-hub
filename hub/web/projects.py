@@ -115,7 +115,9 @@ def project_page(slug: str, request: Request, db: Db):
 
 
 def _director_context(db: Session, project: Project) -> dict:
-    return {"pending": director.pending_for_project(db, project), "recent": director.decisions(db, project, 15),
+    pending = director.pending_for_project(db, project)
+    return {"pending": pending, "candidates": {row.id: director.candidates(db, row) for row in pending},
+            "recent": director.decisions(db, project, 15),
             "usage": director.budget_usage(db, project, _now()), "stall": director.stall_count(db, project),
             "milestones_text": milestones_text(project.charter)}
 
