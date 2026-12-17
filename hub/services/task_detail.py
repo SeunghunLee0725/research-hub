@@ -22,6 +22,8 @@ class TaskDetail:
     reopenable: bool = False
     fix: Approval | None = None
     decision: object | None = None  # DirectorDecision waiting for the researcher
+    candidates: tuple[dict, ...] = ()
+    director_deciding: bool = False
 
 
 def load(db: Session, task_id: int, event_limit: int = 100) -> TaskDetail | None:
@@ -37,6 +39,9 @@ def load(db: Session, task_id: int, event_limit: int = 100) -> TaskDetail | None
     reopenable = task.status == "problem" and (request or human.last_submitted(db, task)) is not None
     fix = db.scalar(select(Approval).where(Approval.task_id == task_id, Approval.kind == "fix",
                                            Approval.status == "pending"))
-    return TaskDetail(task, db.get(Project, task.project_id), node.name if node else None,
+    project = db.get(Project, task.project_id)
+    decision = director.pending_decision(db, task)
+    return TaskDetail(task, project, node.name if node else None,
                       tuple(steps), tuple(events), request, media, reopenable, fix,
-                      director.pending_decision(db, task))
+                      decision, tuple(director.candidates(db, decision)) if decision else (),
+                      task.status == "review" and decision is None and director.is_active(project))

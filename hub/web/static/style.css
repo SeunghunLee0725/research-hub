@@ -109,6 +109,7 @@ table.review { border-collapse: collapse; width: 100%; font-size: 14px; }
 label.check { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; }
 .stack { display: grid; gap: 10px; } .stack label { display: grid; gap: 4px; }
 .stack input, .stack select, .stack textarea { width: 100%; }
+.stack .option { display: flex; gap: 10px; } .stack .option input { width: auto; }
 select { font: inherit; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
 .dropzone { border: 2px dashed var(--line); border-radius: 12px; padding: 20px; text-align: center; background: var(--panel); }
 .dropzone.over { border-color: var(--run); background: var(--run-bg); }

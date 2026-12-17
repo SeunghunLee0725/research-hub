@@ -8,7 +8,7 @@
     </form></div>
   {% if p.director_enabled %}
   <p class="muted small">작업이 끝날 때마다 디렉터가 결과를 승인하고 다음 작업을 정합니다. 예산 초과·핵심 결론 충돌·프로젝트 종료만 연구자에게 묻습니다.</p>
-  {% for row in dir.pending %}{% set slug = p.slug %}{% include "_director_pending.html" %}{% endfor %}
+  {% for row in dir.pending %}{% set slug = p.slug %}{% set candidates = dir.candidates[row.id] %}{% include "_director_pending.html" %}{% endfor %}
   {% if not p.charter and not active and not p.closed_at %}
   <form class="inline" method="post" action="/projects/{{ p.slug }}/kickoff">
     <input type="hidden" name="csrf" value="{{ csrf }}">

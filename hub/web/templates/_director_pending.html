@@ -1,4 +1,4 @@
-{# 연구자 답을 기다리는 디렉터 판단 하나. row: DirectorDecision #}
+{# 연구자 답을 기다리는 디렉터 판단 하나. row: DirectorDecision, candidates: 결과 카드의 다음 후보 #}
 {% set ACTION = {"charter": "연구 헌장 확인", "budget": "예산 초과", "ask": "핵심 결론 충돌", "wrap_up": "프로젝트 마무리 제안", "hold": "결과 보류"} %}
 <section class="card director-ask" id="director-{{ row.id }}">
   <h2>🧭 디렉터: {% if row.action == 'budget' and row.payload.checkin %}작업 점검{% else %}{{ ACTION[row.action] }}{% endif %}</h2>
@@ -6,13 +6,12 @@
   {% if row.action == 'charter' %}
     <p>{{ row.reason }}</p>
     <p><a class="pill wait" href="/projects/{{ slug }}#charter">헌장 초안 확인·수정하고 확정하기 ›</a></p>
-  {% elif row.action == 'hold' %}
-    <p>{{ row.reason }}</p>
-    <p class="muted small">이 작업 페이지의 "결과를 승인하고 다음을 고르세요"에서 직접 정해 주세요.</p>
   {% else %}
     <form class="stack" method="post" action="/director/{{ row.id }}/answer">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      {% if row.action == 'budget' %}
+      {% if row.action == 'hold' %}
+        <p>{{ row.reason }}</p>
+      {% elif row.action == 'budget' %}
         <p>{{ row.payload.question }}</p>
         <p class="small muted">디렉터 판단 근거: {{ row.reason }}</p>
         <label class="option"><input type="radio" name="choice" value="extend" checked><span>{% if row.payload.checkin %}확인했다 — 디렉터 계획대로 다음 작업들을 계속{% else %}예산을 늘리고 디렉터 계획대로 계속{% endif %}</span></label>
@@ -29,6 +28,10 @@
         <label class="option"><input type="radio" name="choice" value="close" checked><span>종료 승인 — 기록과 작업 폴더는 그대로 남깁니다</span></label>
         <label class="option"><input type="radio" name="choice" value="종료하지 말고 계속"><span>아직 아님 — 아래 메모대로 계속</span></label>
       {% endif %}
+      <p class="small muted">{{ '결과를 승인하고 다음을 고르세요' if row.action == 'hold' else '또는 결과의 다음 후보로 바로 계속' }}</p>
+      {% for o in candidates %}<label class="option"><input type="radio" name="choice" value="{{ o.choice }}" {% if row.action == 'hold' and loop.first %}checked{% endif %}>
+        <span><strong>{{ o.title }}</strong> <span class="muted small">~{{ o.est_hours }}시간</span><br><span class="small muted">{{ o.why }}</span></span></label>{% endfor %}
+      <label class="option"><input type="radio" name="choice" value="candidate:none" {% if row.action == 'hold' and not candidates %}checked{% endif %}><span>여기서 멈춤 — 결과만 승인하고 프로젝트는 열어 둠</span></label>
       <label>메모 <span class="muted small">디렉터에게 전할 지시(선택)</span><textarea name="comment" rows="2" maxlength="2000"></textarea></label>
       <button>답하기</button>
     </form>

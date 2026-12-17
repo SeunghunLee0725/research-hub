@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from hub.db.models import Task
 from hub.db.session import get_db
-from hub.services import human, tasks
+from hub.services import director, human, tasks
 from hub.web.auth import is_admin
 
 router = APIRouter()
@@ -63,7 +63,12 @@ def approve_result(task_id: int, request: Request, db: Db, csrf: Csrf,
         raise HTTPException(409, "결과 검토 상태가 아닙니다")
     index = None if option == "stop" else int(option) if option.isdigit() else -1
     try:
-        follow = tasks.approve_result(db, task, index, _now())
+        asked = director.pending_decision(db, task)
+        if asked is not None and asked.action != "charter":  # 열려 있던 옛 화면에서 눌러도 디렉터 질문에 답한 것으로 남긴다
+            choice = f"{director.CANDIDATE}{'none' if index is None else index}"
+            follow = director.answer(db, asked, choice, "", _now())
+        else:
+            follow = tasks.approve_result(db, task, index, _now())
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return RedirectResponse(f"/tasks/{follow.id if follow else task_id}", status_code=303)
